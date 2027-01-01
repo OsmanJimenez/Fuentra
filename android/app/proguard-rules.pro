@@ -60,3 +60,13 @@
 -keep,includedescriptorclasses class kotlinx.coroutines.ExecutorsKt* { *; }
 -keep,includedescriptorclasses class kotlinx.coroutines.MainCoroutineDispatcher { *; }
 -keep,includedescriptorclasses class kotlinx.coroutines.TimeoutKt* { *; }
+
+# BundledAppTest accesses the actual production WebView through these two
+# Capacitor methods. Their existence/signature is the only native test bridge;
+# preserve these APIs without keeping the rest of the Capacitor implementation.
+-keepclassmembers class com.getcapacitor.BridgeActivity {
+    public com.getcapacitor.Bridge getBridge();
+}
+-keepclassmembers class com.getcapacitor.Bridge {
+    public android.webkit.WebView getWebView();
+}
