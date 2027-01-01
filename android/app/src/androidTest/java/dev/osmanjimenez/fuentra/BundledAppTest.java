@@ -133,33 +133,61 @@ public class BundledAppTest {
         tap(s,"[data-article-id="+id+"] .art-open");
         waitFor(s,"!!document.querySelector('fn-reader .art-title[data-article-id="+id+"]')");
     }
+    private boolean isImeVisible(ActivityScenario<MainActivity> s){
+        AtomicReference<Boolean> visible=new AtomicReference<>(false);
+        s.onActivity(a->{var insets=a.getWindow().getDecorView().getRootWindowInsets();
+            visible.set(insets!=null&&android.os.Build.VERSION.SDK_INT>=30&&insets.isVisible(android.view.WindowInsets.Type.ime()));});
+        return Boolean.TRUE.equals(visible.get());
+    }
+    private void waitForKeyboardReady(ActivityScenario<MainActivity> s)throws Exception{
+        long end=SystemClock.elapsedRealtime()+25000;
+        String before=null;int stable=0;
+        while(SystemClock.elapsedRealtime()<end){
+            ensureForeground(s);
+            boolean shown=isImeVisible(s);
+            String viewport=eval(s,"[innerWidth,innerHeight,visualViewport?.width,visualViewport?.height,visualViewport?.offsetTop,document.activeElement===document.querySelector('textarea[placeholder^=Tu]')]");
+            boolean foreground=activityFocused(s);
+            AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
+            boolean appWindow=root!=null&&"dev.osmanjimenez.fuentra".equals(String.valueOf(root.getPackageName()));
+            boolean eligible=shown&&foreground&&appWindow&&new JSONArray(viewport).getBoolean(5);
+            stable=eligible?(viewport.equals(before)?stable+1:1):0;
+            before=eligible?viewport:null;
+            if(stable>=4){System.out.println("Fuentra keyboard ready: stable native foreground and IME "+viewport);return;}
+            SystemClock.sleep(350);
+        }
+        captureDiagnostics(s);fail("Android IME/foreground/viewport never stabilized");
+    }
     public void saveNote(ActivityScenario<MainActivity> s,String note)throws Exception {
         tap(s,"[aria-label='Guardar cita o nota']");
         waitFor(s,"!!document.querySelector('textarea[placeholder^=Tu]')");
         tap(s,"textarea[placeholder^=Tu]");
-        // A trusted click alone does not mean the asynchronous Android InputConnection
-        // is ready. On AOSP the IME became visible 1.47s after the textarea click.
-        // Wait for actual focus and WindowInsets before sending native hardware keys.
+        // A visible IME alone does not establish that Android has finished routing
+        // keyboard events to the focused WebView. In the OTA fixture AOSP run,
+        // the launcher ANR overlay outlived IME onShown. The initial key events
+        // were lost while the last two reached the textarea. Require actual
+        // native foreground and stable IME/viewport before dispatching anything.
         waitFor(s,"document.activeElement===document.querySelector('textarea[placeholder^=Tu]')");
-        long end=SystemClock.elapsedRealtime()+15000;boolean shown=false;
-        while(SystemClock.elapsedRealtime()<end){
-            AtomicReference<Boolean> visible=new AtomicReference<>(false);
-            s.onActivity(a->{var insets=a.getWindow().getDecorView().getRootWindowInsets();
-                visible.set(insets!=null&&android.os.Build.VERSION.SDK_INT>=30&&insets.isVisible(android.view.WindowInsets.Type.ime()));});
-            if(visible.get()){shown=true;break;}SystemClock.sleep(200);
+        waitForKeyboardReady(s);
+        assertEquals("true",eval(s,"(()=>{const el=document.querySelector('textarea[placeholder^=Tu]');if(el.value!==''||document.activeElement!==el)return false;window.__fnTrustedInputs=0;el.addEventListener('input',e=>{if(e.isTrusted)window.__fnTrustedInputs++});return true})()"));
+        KeyCharacterMap keyboard=KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+        for(int i=0;i<note.length();i++){
+            ensureForeground(s);
+            waitFor(s,"document.activeElement===document.querySelector('textarea[placeholder^=Tu]')");
+            assertForegroundNow(s);
+            assertTrue("IME visible before key "+i,isImeVisible(s));
+            KeyEvent[] events=keyboard.getEvents(new char[]{note.charAt(i)});
+            assertNotNull("Native ASCII key events",events);
+            for(KeyEvent event:events){
+                KeyEvent key=KeyEvent.changeTimeRepeat(event,SystemClock.uptimeMillis(),0);
+                key.setSource(InputDevice.SOURCE_KEYBOARD);
+                assertTrue("Inject native key event",inst.getUiAutomation().injectInputEvent(key,true));
+                SystemClock.sleep(45);
+            }
+            // No blind batch, retry or JS value assignment: every key must
+            // produce a trusted DOM input and the precise prefix before typing on.
+            waitFor(s,"document.querySelector('textarea[placeholder^=Tu]')?.value==="+JSONObject.quote(note.substring(0,i+1))+"&&window.__fnTrustedInputs>="+(i+1));
         }
-        if(!shown){captureDiagnostics(s);fail("Actual Android IME never became visible");}
-        waitFor(s,"document.activeElement===document.querySelector('textarea[placeholder^=Tu]')");
-        assertEquals("true",eval(s,"(()=>{const el=document.querySelector('textarea[placeholder^=Tu]');if(el.value!=='')return false;window.__fnTrustedInputs=0;el.addEventListener('input',e=>{if(e.isTrusted)window.__fnTrustedInputs++});return true})()"));
-        KeyEvent[] events=KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(note.toCharArray());
-        assertNotNull("Native ASCII key events",events);
-        for(KeyEvent event:events){
-            KeyEvent key=KeyEvent.changeTimeRepeat(event,SystemClock.uptimeMillis(),0);
-            key.setSource(InputDevice.SOURCE_KEYBOARD);
-            assertTrue("Inject native key event",inst.getUiAutomation().injectInputEvent(key,true));
-            SystemClock.sleep(45);
-        }
-        waitFor(s,"document.querySelector('textarea[placeholder^=Tu]')?.value==="+JSONObject.quote(note)+"&&window.__fnTrustedInputs>0");
+        waitFor(s,"document.querySelector('textarea[placeholder^=Tu]')?.value==="+JSONObject.quote(note)+"&&window.__fnTrustedInputs>="+note.length());
         // The first Android back may be consumed by the IME. Do not close the reader.
         AtomicReference<Boolean> ime=new AtomicReference<>(false);
         s.onActivity(a->{var insets=a.getWindow().getDecorView().getRootWindowInsets();ime.set(insets!=null&&android.os.Build.VERSION.SDK_INT>=30&&insets.isVisible(android.view.WindowInsets.Type.ime()));});
