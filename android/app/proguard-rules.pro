@@ -22,3 +22,11 @@
 -keep class dev.osmanjimenez.fuentra.ota.** { *; }
 -keep class ee.forgr.capacitor_updater.** { *; }
 -keep class dev.osmanjimenez.fuentra.MainActivity { *; }
+
+# WorkManager initializes at process start. Room resolves the generated database
+# by name and creates it through its no-argument constructor via reflection.
+-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+
+# Release-target AndroidJUnitRunner loads tracing from the target app (the
+# shared dependency is not packaged again in its instrumented test APK).
+-keep class androidx.tracing.Trace { public static *; }

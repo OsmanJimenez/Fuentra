@@ -8,7 +8,7 @@
 - Manifiesto fijo HTTPS Pages, release inmutable GitHub, firma independiente P-256, checksum V4/RSA y SHA256 de ciphertext/plaintext, límites y rechazo de replay nativo. El usuario inicia consulta, descarga y activación por separado. Activar exige Ajustes sin borradores, acciones/lectura externa/edición/sync pendientes, app visible y 7 tablas comparadas contra DB durable. En arranque, DB/shell/origen sin SW se verifican antes de reportar salud; el bundle no saludable hace rollback nativo.
 
 ## Primera APK no depurable y baseline
-1. PR con árbol exacto: CI `web`, `android`, `ota-fixture` verdes, incluido AOSP real API35. Fixture PR-only: claves efímeras sólo memoria, baseline 1.1.0 r1 (no oferta), good 1.1.1 r2 y bad 1.1.2 r3. Nunca publicar APK de fixture.
+1. PR con árbol exacto: CI `web`, `android`, `ota-fixture` y `release-smoke` verdes, incluido AOSP real API35. `release-smoke` usa el build minificado no depurable con las anclas públicas de producción, firmado exclusivamente con un certificado desechable de CI; no publica APK ni conserva la clave. Fixture PR-only: claves efímeras sólo memoria, baseline 1.1.0 r1 (no oferta), good 1.1.1 r2 y bad 1.1.2 r3. Nunca publicar APK de fixture.
 2. El push a main exacto genera la candidata unsigned automáticamente (sin secretos ni publicación); también se puede disparar CI manual con `build_owner_candidate=true`. Descarga artefactos `fuentra-owner-unsigned` (app release unsigned + release-target test, unsigned-manifest.json) y `fuentra-store-web`. Verifica SHA de cada. No hay secretos de Actions.
 3. Propietario firma localmente ambos APK con mismo certificado persistente y comprueba payload ZIP sin entradas de firma antes/después; valida apksigner, package, nativeBuild 2, no debuggable. Prueba AOSP prefirmada de ambos bytes exactos en entorno QA privado. No distribuir test APK. Firma attestation sólo tras éxito.
 4. Baseline auténtico: extraer exactamente los assets web de APK final y producir bundle 1.1.0 r1. En entorno local con generador fijado ya materializado y claves privadas protegidas fuera del árbol:
@@ -30,12 +30,12 @@ Firmar bytes concatenados ASCII `FUENTRA-OWNER-AOSP-v1\n` + payload exacto (domi
 7. Verifica HTTPS público de APK, checksums, Store mirror, Pages, privacidad, llms y `/updates/manifest.json` exacto. Configurar GitHub Pages Source = GitHub Actions una vez; si ya usa una rama, comprobar configuración antes de adoptar otro flujo. No editar DNS ni sobrescribir ramas sin autorización.
 
 ## Futuras web OTA (sin APK nueva si el contrato nativo no cambia)
-- Un PR de cambio compatible debe aprobar web/Android/OTA fixture en árbol exacto. `fuentra-ota-web` contiene el build base / y su manifesto SHA. Guardar exacto run id y commit main (árbol igual al PR). Sólo cambios UI `src/app/features/`, estilos, `public/` (sin updates), docs/tests; cambios core, DB, runtime, nativo/dependencias/build exigen nueva APK.
+- Un PR de cambio compatible debe aprobar web/Android/OTA fixture y smoke release minificado en árbol exacto. `fuentra-ota-web` contiene el build base / y su manifesto SHA. Guardar exacto run id y commit main (árbol igual al PR). Sólo cambios UI `src/app/features/`, estilos, `public/` (sin updates), docs/tests; cambios core, DB, runtime, nativo/dependencias/build exigen nueva APK.
 - Con el ZIP exacto de ese run y claves owner locales fuera de Git:
 
 ```sh
 node scripts/sign-web-ota.mjs /ruta/Fuentra-ota-web.zip <sourceCommit> <versionWebMayor> <revisionMayor> /ruta/salida <qaRunId> <tagAPKInstalada>
 ```
 
-- Branch `ota/staging-<sha12>-r<revision>` basada en main, sólo `ota-input/` con los tres archivos generados. El workflow valida tree PR + tres jobs verdes, manifiesto firmado, versión/revisión crecientes, anclas/nativo instalado, compareNative conservador, contenido descifrado igual al artefacto root CI y release inmutable. Sólo entonces actualiza pointer dedicado `ota-manifest/sideload` por compare-and-swap y solicita deploy Pages exacto.
+- Branch `ota/staging-<sha12>-r<revision>` basada en main, sólo `ota-input/` con los tres archivos generados. El workflow valida tree PR + cuatro jobs verdes, manifiesto firmado, versión/revisión crecientes, anclas/nativo instalado, compareNative conservador, contenido descifrado igual al artefacto root CI y release inmutable. Sólo entonces actualiza pointer dedicado `ota-manifest/sideload` por compare-and-swap y solicita deploy Pages exacto.
 - No escribir manifiesto al Store ni permitir que una web arbitraria suministre URL/clave/version. Si cambio de APK o DB, no es OTA.

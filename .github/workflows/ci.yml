@@ -160,6 +160,43 @@ jobs:
           name: fuentra-ota-qa-logs
           path: ${{ runner.temp }}/fuentra-*.log
           retention-days: 3
+  release-smoke:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {java-version: '21', distribution: temurin}
+      - run: bash scripts/install-android-ci.sh
+      - run: npm ci --no-audit --no-fund
+      - name: Use immutable public owner anchors (no fixture routes)
+        run: node scripts/owner-public-env.mjs
+      - name: Build production minified app and release-target instrumentation
+        env:
+          FUENTRA_OWNER_CANDIDATE: 'true'
+        run: |
+          npm run android:sync
+          cd android
+          bash gradlew testReleaseUnitTest assembleRelease assembleReleaseAndroidTest --no-daemon --max-workers=2
+      - name: Sign exact release bytes with a disposable CI-only certificate
+        run: bash scripts/sign-release-smoke.sh
+      - name: Real AOSP API35 production release startup and persistence
+        env:
+          APP_APK: ${{ runner.temp }}/fuentra-release-smoke/app.apk
+          TEST_APK: ${{ runner.temp }}/fuentra-release-smoke/test.apk
+        run: REQUIRE_ANDROID_RUNTIME=1 bash scripts/android-runtime-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuentra-release-smoke-logs
+          path: ${{ runner.temp }}/fuentra-*.log
+          retention-days: 3
   owner-candidate:
     if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.build_owner_candidate == true)) && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

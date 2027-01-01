@@ -8,7 +8,7 @@ const exactMain=()=>assert(api('git/ref/heads/main').object.sha===m.commit,'Main
 exactMain();git(['fetch','--no-tags','origin','main']);
 const scope=git(['diff','--name-only',m.commit,'HEAD']).split('\n').filter(Boolean);assert(scope.length&&scope.every(p=>p.startsWith('ota-input/')),'Staging scope invalid');
 const run=api('actions/runs/'+spec.qaRunId);assert(run.event==='pull_request'&&run.path==='.github/workflows/ci.yml'&&run.conclusion==='success'&&api('git/commits/'+run.head_sha).tree.sha===api('git/commits/'+m.commit).tree.sha,'Exact PR AOSP tree required');
-const jobs=api('actions/runs/'+spec.qaRunId+'/jobs?filter=latest&per_page=100').jobs;for(const n of ['web','android','ota-fixture'])assert(jobs.filter(j=>j.name===n&&j.conclusion==='success').length===1,'Missing exact '+n);
+const jobs=api('actions/runs/'+spec.qaRunId+'/jobs?filter=latest&per_page=100').jobs;for(const n of ['web','android','ota-fixture','release-smoke'])assert(jobs.filter(j=>j.name===n&&j.conclusion==='success').length===1,'Missing exact '+n);
 const releaseRoot='https://github.com/'+repo+'/releases/download/';
 function fetchPublic(url,dest,max){
  const effective=execFileSync('curl',['-fLsS','--proto','=https','--proto-redir','=https','--max-redirs','3','--max-filesize',String(max),'--max-time','180','--output',dest,'--write-out','%{url_effective}',url],{encoding:'utf8'});
