@@ -1,0 +1,36 @@
+name: Fuentra · Publish owner-signed immutable beta
+on:
+  push:
+    branches: ['release/staging-*']
+permissions:
+  contents: read
+concurrency:
+  group: fuentra-owner-publication
+  cancel-in-progress: false
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - run: bash scripts/install-android-ci.sh
+      - run: node scripts/owner-public-env.mjs
+      - name: Verify attestation and download exact unsigned/web artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/verify-publication.mjs preflight
+      - name: Verify staged APK, exact payload, certificate, anchors, web mirror and owner attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-publication.mjs verify
+      - name: Publish exact verified bytes only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-publication.mjs publish

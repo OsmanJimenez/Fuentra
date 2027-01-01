@@ -1,0 +1,22 @@
+name: Fuentra · Publish compatible owner-signed OTA
+on:
+  push:
+    branches: ['ota/staging-*']
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: fuentra-owner-publication
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: Verify exact source QA, owner manifest, native compatibility and bytes before pointer CAS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-web-ota.mjs

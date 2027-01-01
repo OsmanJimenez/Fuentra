@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.angular/
+*.log
+*.apk
+*.aab
+*.keystore
+*.jks
+android/local.properties
+
+.ota-runtime/
+release-input/
+*.pem
+*.der

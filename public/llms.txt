@@ -1,0 +1,19 @@
+# Fuentra
+
+> Lector local de RSS, Atom y JSON Feed con carpetas, reglas, notas, búsqueda y exportación. El contenido descargado puede consultarse sin conexión; las fuentes remotas e imágenes pueden requerir red.
+
+## Aplicación
+- [Fuentra web](https://osmanjimenez.github.io/Fuentra/): lector independiente, base de GitHub Pages.
+- [Privacidad](https://osmanjimenez.github.io/Fuentra/privacy.html): datos locales, conexiones, credenciales y portabilidad.
+- [Ficha Store](https://store.osmanjimenez.dev/fichas/fuentra/): catálogo de la aplicación.
+
+## Funciones
+- RSS 2.0, Atom 1.0 y JSON Feed 1.1; OPML, filtros, reglas, favoritos, cola, notas Markdown y búsqueda guardada.
+- Cinco diseños editoriales, tema claro/sepia/oscuro/OLED, resumen extractivo local, historial de cambios, importación de boletines EML, exportación RSS/JSON Feed/digest.
+- Hasta 500 entradas por consulta de fuentes nuevas, límite ajustable por fuente; si una fuente sólo ofrece un resumen, descargar texto completo exige conexión y compatibilidad del sitio.
+- Sin cuenta, anuncios ni servidor de sincronización de Fuentra.
+
+## Datos y portabilidad
+- IndexedDB fuentra_local_db, esquema 2, respaldo JSON schemaVersion 1.
+- Store, Pages y Android tienen orígenes distintos; exportar y verificar el respaldo JSON antes de migrar. Los respaldos no están cifrados y pueden incluir credenciales locales.
+- La APK sideload admite únicamente actualizaciones web compatibles y firmadas por el propietario, no una actualización de código nativo.
