@@ -1,0 +1,12 @@
+{
+  "name": "Fuentra",
+  "version": "1.1.0",
+  "commit": "2f1b4a21405d4cc82371acc512336ac021fbdfed",
+  "baseHref": "/apps/fuentra/",
+  "asset": "Fuentra-store.zip",
+  "sha256": "3f3cf97f46a2f98dd8ea35e30cbbdeadcba5ecd252a77d94e0527089ac733bb4",
+  "bytes": 305266,
+  "applicationId": "dev.osmanjimenez.fuentra",
+  "dataSchema": 2,
+  "database": "fuentra_local_db"
+}
