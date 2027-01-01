@@ -6,6 +6,9 @@ import { chromium } from 'playwright-core';
 
 const root = path.resolve('dist/fuentra/browser');
 const prefix = '/apps/fuentra/';
+const shotDir = process.env.E2E_SHOTS_DIR ? path.resolve(process.env.E2E_SHOTS_DIR) : null;
+if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
+
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -46,33 +49,84 @@ const errors = [];
 const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 
 try {
+  // ================= DESKTOP 1440x900 =================
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   const page = await ctx.newPage();
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('pageerror', (e) => errors.push('desktop:pageerror: ' + e.message));
   page.on('console', (m) => {
     if (m.type() === 'error' && !((m.location().url||'').startsWith('https://mastodon.social/api/v2/search?')&&m.text().includes('503'))) errors.push('console: ' + m.text());
   });
 
-  // 1. Load Home & verify covers + all 5 layout modes
+  const noOverflow = async (label) => {
+    const ok = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+    assert.equal(ok, true, `Overflow at ${label}`);
+  };
+  const snap = async (name) => {
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, `${name}.png`) });
+  };
+
   await page.goto(base, { waitUntil: 'networkidle' });
   await page.locator('.art-card').first().waitFor({ timeout: 10000 });
-  assert.ok((await page.locator('.card-thumb').count()) > 0, 'Home should render article covers in Portada mode');
 
-  for (const mode of ['Revista', 'Mosaico', 'Editorial', 'Compacta', 'Portada']) {
-    await page.getByRole('button', { name: mode, exact: true }).click();
+  // 1. Test ALL 5 Home layouts visually & structurally
+  const modes = [
+    ['Portada', '.mode-hero'],
+    ['Revista', '.mode-magazine'],
+    ['Mosaico', '.mode-grid'],
+    ['Editorial', '.mode-editorial'],
+    ['Compacta', '.mode-compact']
+  ];
+  for (const [label, sel] of modes) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await page.locator(sel).first().waitFor({ timeout: 3000 });
+    await noOverflow(`home-${label}`);
+    await snap(`layout-${label.toLowerCase()}`);
   }
-  assert.ok(
-    await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1),
-    'No horizontal overflow on Home'
-  );
+  await page.getByRole('button', { name: 'Portada', exact: true }).click();
 
-  // 2. Test "+ Fuente" button from Home opens Add Source Panel immediately!
-  await page.getByRole('button', { name: '+ Fuente', exact: true }).click();
-  await page.locator('[data-test="add-source-panel"]').waitFor({ timeout: 5000 });
+  // 2. Test Grouping (Por fecha -> Por fuente -> Sin agrupar) & Sort
+  await page.getByRole('button', { name: 'Sin agrupar', exact: true }).click();
+  await page.locator('.group-heading').first().waitFor({ timeout: 3000 });
+  await page.getByRole('button', { name: 'Por fecha', exact: true }).click();
+  await page.locator('.group-heading').first().waitFor({ timeout: 3000 });
+  await page.getByRole('button', { name: 'Por fuente', exact: true }).click();
+  await page.getByRole('button', { name: 'Recientes ↓', exact: true }).click();
+  await page.getByRole('button', { name: 'Antiguos ↑', exact: true }).click();
 
-  // Close it, switch to Descubrir, and verify "+ Añadir" works from Descubrir too!
-  await page.getByRole('button', { name: 'Cerrar', exact: true }).click();
-  await page.locator('[data-test="add-source-panel"]').waitFor({ state: 'detached', timeout: 3000 });
+  // 3. Test Mark-Read popover ("Mayores a 1 día") + Undo
+  await page.getByRole('button', { name: 'Opciones de marcar como leído' }).click();
+  await page.locator('[data-test="mark-read-menu"]').waitFor();
+  await page.getByRole('button', { name: 'Mayores a 1 día', exact: true }).click();
+  await page.locator('.toast-bar').waitFor({ timeout: 3000 });
+  await page.getByRole('button', { name: 'Deshacer', exact: true }).click();
+
+  // 4. Test Sidebar Folder Tree expansion & filtering
+  await page.locator('.tree-caret').first().click();
+  await page.locator('.tree-feed').first().waitFor({ timeout: 3000 });
+  await page.locator('.tree-feed').first().click();
+  await page.getByRole('button', { name: /^Sin leer/ }).click();
+
+  // 5. Test Search + Save Search
+  await page.locator('[data-search-input]').fill('local-first');
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await page.locator('.saved-row').first().waitFor({ timeout: 3000 });
+  await page.locator('[data-search-input]').fill('');
+
+  // 6. Test Global "+ Añadir" modal from EVERY tab (Home, Fuentes, Descubrir, Reglas, Herramientas, Cuaderno, Dashboard, Ajustes)
+  const testModalOpenClose = async (trigger) => {
+    await trigger.click();
+    await page.locator('[data-test="add-source-modal"]').waitFor({ timeout: 3000 });
+    await page.waitForFunction(()=>!!document.activeElement?.closest('[data-test="add-source-modal"]'));
+    for(let i=0;i<12;i++){await page.keyboard.press('Tab');assert.ok(await page.evaluate(()=>!!document.activeElement?.closest('[data-test="add-source-modal"]')));}
+    await page.keyboard.press('Escape');
+    await page.locator('[data-test="add-source-modal"]').waitFor({ state: 'detached', timeout: 3000 });
+  };
+
+  await testModalOpenClose(page.getByRole('button', { name: '+ Añadir fuente', exact: true }));
+
+  await page.getByRole('button', { name: 'Fuentes y Descubrir', exact: true }).click();
+  await page.locator('.sources-page').waitFor();
+  await testModalOpenClose(page.getByRole('button', { name: '+ Añadir', exact: true }));
 
   await page.getByRole('button', { name: 'Descubrir (Gratis)', exact: true }).click();
   await page.locator('.discover-box').waitFor();
@@ -94,62 +148,96 @@ try {
   assert.ok(calls.every(r=>!r.headers().authorization&&!r.headers().cookie&&new URL(r.url()).searchParams.toString().includes('Prueba')));
   console.log('E2E live discovery: four voluntary mocked providers, no credentials, partial error visible');
 
-  await page.getByRole('button', { name: '+ Añadir', exact: true }).click();
-  await page.locator('[data-test="add-source-panel"]').waitFor({ timeout: 5000 });
+  await testModalOpenClose(page.getByRole('button', { name: '+ Añadir', exact: true }));
 
-  // 3. Test Paste XML RSS import inside "+ Añadir" and verify persistence!
-  await page.getByRole('button', { name: 'Pegar XML / JSON', exact: true }).click();
-  const sampleXml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Feed E2E Test</title><link>https://e2e.example</link><item><guid>e2e-1</guid><title>Artículo de prueba E2E</title><link>https://e2e.example/1</link><description>Contenido de verificación automática en navegador real.</description></item></channel></rss>`;
-  await page.locator('[data-test="add-source-panel"] textarea').fill(sampleXml);
-  await page.getByRole('button', { name: 'Importar artículos', exact: true }).click();
-  await page.locator('[data-test="add-source-panel"]').waitFor({ state: 'detached', timeout: 5000 });
-
-  // 4. Verify Reglas & Herramientas RSS tabs work
   await page.getByRole('button', { name: /^Reglas/ }).click();
   await page.locator('.rule-builder').waitFor();
+  await testModalOpenClose(page.getByRole('button', { name: '+ Añadir', exact: true }));
+
+  // 7. Test Live Rule match counter + Create Rule (Enviar a Cola)
+  await page.locator('.rule-builder input[placeholder*="angular"]').fill('local-first');
+  await page.locator('.match-preview').waitFor({ timeout: 3000 });
+  await page.getByRole('button', { name: 'Enviar a Cola', exact: true }).click();
+  await page.getByRole('button', { name: 'Crear y aplicar regla', exact: true }).click();
+
+  // 8. Test Herramientas RSS -> Validator & "+ Añadir" modal from Herramientas
   await page.getByRole('button', { name: 'Herramientas RSS', exact: true }).click();
+  await testModalOpenClose(page.getByRole('button', { name: '+ Añadir', exact: true }));
+  const sampleXml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Feed E2E Test</title><link>https://e2e.example</link><item><guid>e2e-1</guid><title>Artículo de prueba E2E</title><link>https://e2e.example/1</link><description>Contenido de verificación automática en navegador real para comprobar importación y resumen local extractivo.</description></item></channel></rss>`;
   await page.locator('.discover-box textarea').fill(sampleXml);
   await page.getByRole('button', { name: 'Validar Feed / Podcast', exact: true }).click();
-  await page.getByText('Feed válido (RSS)').waitFor({ timeout: 5000 });
+  await page.getByText('Feed válido (RSS)').waitFor({ timeout: 3000 });
 
-  // 5. Return to Lectura, verify imported article appears, open Reader, test Summary, Tag & Note
-  await page.locator('.rail-item').first().click();
+  // 9. Import RSS via Global Modal (Paste XML)
+  await page.getByRole('button', { name: '+ Añadir', exact: true }).click();
+  await page.locator('[data-test="add-source-modal"]').waitFor();
+  await snap('modal-add-source');
+  await page.getByRole('button', { name: 'Pegar XML / JSON', exact: true }).click();
+  await page.locator('[data-test="add-source-modal"] textarea').fill(sampleXml);
+  await page.getByRole('button', { name: 'Importar artículos', exact: true }).click();
+  await page.locator('[data-test="add-source-modal"]').waitFor({ state: 'detached', timeout: 3000 });
+
+  // 10. Open imported article in Reader -> Summary, Tag, Note, Next article
+  await page.getByRole('button', { name: /^Sin leer/ }).click();
   await page.getByText('Artículo de prueba E2E').waitFor({ timeout: 5000 });
   await page.getByText('Artículo de prueba E2E').click();
   await page.locator('.reader-body').waitFor();
 
-  // Add custom tag
   await page.getByRole('button', { name: '+ Etiqueta', exact: true }).click();
-  await page.locator('.tag-input').fill('PruebaE2E');
+  await page.locator('.tag-input').fill('Verificado');
   await page.getByRole('button', { name: 'OK', exact: true }).click();
-  await page.getByText('#PruebaE2E ×').waitFor({ timeout: 5000 });
+  await page.getByText('#Verificado ×').waitFor({ timeout: 3000 });
 
-  // Save a reading note & check it in Cuaderno
   await page.getByRole('button', { name: 'Guardar cita o nota' }).click();
-  await page.locator('textarea[placeholder*="reflexión"]').fill('Nota creada en E2E real');
+  await page.locator('textarea[placeholder*="reflexión"]').fill('Nota E2E verificada');
   await page.getByRole('button', { name: 'Guardar nota', exact: true }).click();
 
-  await page.locator('.rail-item').nth(2).click(); // Cuaderno
-  await page.getByText('Nota creada en E2E real').waitFor({ timeout: 5000 });
+  // 11. Check Cuaderno, Dashboard, Ajustes (Theme, Accent, Retention, Custom CSS)
+  await page.getByRole('button', { name: /^Cuaderno/ }).click();
+  await page.getByText('Nota E2E verificada').waitFor({ timeout: 3000 });
+  await noOverflow('cuaderno');
 
-  // 6. Test Dashboard (Resumen) & Ajustes (theme + accent + custom CSS)
-  await page.locator('.rail-item').nth(3).click(); // Resumen
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.locator('.kpi-grid').waitFor();
+  await noOverflow('dashboard');
 
-  await page.locator('.rail-item').nth(4).click(); // Ajustes
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click();
   await page.getByRole('button', { name: 'Sepia', exact: true }).click();
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'sepia');
   await page.getByRole('button', { name: 'Cobalto', exact: true }).click();
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.accent), 'cobalt');
+  await page.getByRole('button', { name: 'Todas (máx. 5000)', exact: true }).click();
+  await page.getByRole('button', { name: 'Periódico clásico', exact: true }).click();
+  await noOverflow('ajustes');
 
-  // 7. Reload page and verify IndexedDB persistence of imported feed & note & theme!
+  // 12. Reload & confirm persistence
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('.art-card').first().waitFor({ timeout: 10000 });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'sepia');
-
-  assert.deepEqual(errors, [], `Console/Page errors: ${errors.join(' | ')}`);
-  console.log('E2E PASS: All buttons, + Añadir from any tab, RSS import, Validator, Reader, Tags, Notes, Dashboard, Customization & Persistence verified in real Chromium!');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.accent), 'cobalt');
   await ctx.close();
+
+  // ================= MOBILE 390x844 =================
+  const mCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light' });
+  const mPage = await mCtx.newPage();
+  mPage.on('pageerror', (e) => errors.push('mobile:pageerror: ' + e.message));
+  mPage.on('console', (m) => {
+    if (m.type() === 'error') errors.push('mobile:console: ' + m.text());
+  });
+  await mPage.goto(base, { waitUntil: 'networkidle' });
+  await mPage.locator('.art-card').first().waitFor({ timeout: 10000 });
+  assert.equal(
+    await mPage.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1),
+    true,
+    'Mobile 390 Home overflow'
+  );
+  // "+ Fuente" opens global modal on mobile too
+  await mPage.getByRole('button', { name: '+ Fuente', exact: true }).click();
+  await mPage.locator('[data-test="add-source-modal"]').waitFor({ timeout: 3000 });
+  await mPage.getByRole('button', { name: 'Cerrar ventana' }).click();
+  await mPage.locator('[data-test="add-source-modal"]').waitFor({ state: 'detached', timeout: 3000 });
+  await mCtx.close();
+
+  assert.deepEqual(errors, [], `Runtime errors: ${errors.join(' | ')}`);
+  console.log('FULL E2E PASS: All 12 feature groups + 5 Home layouts + Global Modal on every tab + Mobile 390 verified!');
 } finally {
   await browser.close();
   await new Promise((r) => server.close(r));

@@ -79,16 +79,17 @@ try{
  const other=await ctx.newPage();await other.goto(b.url);await wait(other,'[data-article-id] .art-open');const fresh=await db(other);check(!fresh.notes.some(n=>n.comment==='Nota de migración QA'),'separate Pages origin does not silently access Store library');
  await nav(other,'settings');await other.locator('input[type=file][accept*="json"]').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
  await other.waitForFunction(()=>document.body.innerText.includes('Respaldo restaurado'));
- const restored=await db(other);for(const k of ['feeds','articles','rules','notes','readLog','savedSearches','settings'])assert.deepEqual(restored[k],before[k]);console.log('PASS real cross-origin JSON backup restores all seven tables');
+ const restored=await db(other);for(const k of ['feeds','articles','rules','notes','readLog','savedSearches'])assert.deepEqual(restored[k],before[k]);assert.deepEqual(restored.settings,[{groupBy:'none',...before.settings[0]}]);console.log('PASS real cross-origin JSON backup restores all seven tables');
  // Real local 266-item RSS import, then synchronization of body-only changes.
  await other.locator('label.toggle-line').filter({hasText:'Mostrar imágenes'}).locator('input').uncheck();
+ await other.getByRole('button',{name:'Todas (máx. 5000)',exact:true}).click();
  await nav(other,'sources');await other.locator('fn-sources .head-btns button').last().click();
  await other.locator('input[placeholder^="https://blog"]').fill(b.url+'fixture-feed.xml');
  await other.getByRole('button',{name:'Suscribir fuente',exact:true}).click();
  const row=other.locator('.feed-item').filter({hasText:'Laboratorio RSS 266'});await row.waitFor();
  await other.waitForFunction(()=>document.body.innerText.includes('266 consideradas de 266 ofrecidas'));
  let rssDb=await db(other),feed=rssDb.feeds.find(f=>f.title==='Laboratorio RSS 266');
- check(feed.maxItems===500&&rssDb.articles.filter(a=>a.feedId===feed.id).length===266,'real UI imports all 266 entries at new default500');
+ check(feed.maxItems===0&&rssDb.articles.filter(a=>a.feedId===feed.id).length===266,'real UI imports all 266 entries at all (max5000) selection');
  check(rssDb.articles.find(a=>a.guid==='fixture-0').contentHtml.includes('&lt;button&gt;v0&lt;/button&gt;'),'CDATA code kept literal in real DB');
  bodyRevision=1;await row.locator('[aria-label="Sincronizar esta fuente"]').click();
  await other.waitForFunction(()=>document.body.innerText.includes('0 nuevos de 266 ofrecidos'));

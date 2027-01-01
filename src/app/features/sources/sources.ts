@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AtralumeButton } from '@osmanjimenez/atralume/button';
 import { FeedDiscoveryService, type DiscoveryCategory, type LiveSearchResult } from '../../core/discovery';
 import { FuentraStore } from '../../core/store';
 import { checkOpmlDocument, validateFeedDocument, type FeedValidationReport, type OpmlCheckReport } from '../../domain/inoreader-tools';
 import type { Feed, OpenMode, RuleAction, RuleField } from '../../domain/models';
+import { matchesRule } from '../../domain/rules';
 import { FnIconComponent } from '../../shared/icon';
 
 @Component({
@@ -24,8 +25,8 @@ import { FnIconComponent } from '../../shared/icon';
             <fn-icon name="download" [size]="16" />
             OPML
           </button>
-          <button type="button" atrButton appearance="filled" size="small" (click)="showAddPanel.set(!showAddPanel())">
-            {{ showAddPanel() ? 'Cerrar' : '+ Añadir' }}
+          <button type="button" atrButton appearance="filled" size="small" (click)="store.openAddModal('url')">
+            + Añadir
           </button>
         </div>
       </header>
@@ -44,126 +45,6 @@ import { FnIconComponent } from '../../shared/icon';
           Herramientas RSS
         </button>
       </div>
-
-      @if (showAddPanel()) {
-        <section class="add-panel fn-card" data-test="add-source-panel">
-          <div class="seg-tabs">
-            <button type="button" class="fn-chip" [class.active]="addMode() === 'url'" (click)="addMode.set('url')">
-              URL RSS / Atom / JSON
-            </button>
-            <button type="button" class="fn-chip" [class.active]="addMode() === 'paste'" (click)="addMode.set('paste')">
-              Pegar XML / JSON
-            </button>
-            <button type="button" class="fn-chip" [class.active]="addMode() === 'opml'" (click)="addMode.set('opml')">
-              Importar OPML
-            </button>
-          </div>
-
-          @if (addMode() === 'url') {
-            <div class="form-grid">
-              <label class="field">
-                <span>URL del sitio/feed, <code>r/comunidad</code>, <code>usuario/repo</code> o Substack</span>
-                <input
-                  type="text"
-                  class="fn-input"
-                  placeholder="https://blog.ejemplo.org · r/angular · angular/angular"
-                  [(ngModel)]="newUrl"
-                />
-              </label>
-              <div class="two-col">
-                <label class="field">
-                  <span>Carpeta / Etiqueta</span>
-                  <input type="text" class="fn-input" placeholder="Tecnología" [(ngModel)]="newFolder" />
-                </label>
-                <label class="field">
-                  <span>Nombre personalizado (opcional)</span>
-                  <input type="text" class="fn-input" placeholder="Mi blog favorito" [(ngModel)]="newCustomTitle" />
-                </label>
-              </div>
-              @if (addError()) {
-                <p class="error-msg">{{ addError() }}</p>
-              }
-              <div class="form-actions">
-                <button
-                  type="button"
-                  atrButton
-                  appearance="filled"
-                  size="medium"
-                  [disabled]="adding() || !newUrl.trim()"
-                  (click)="submitUrl()"
-                >
-                  {{ adding() ? 'Consultando...' : 'Suscribir fuente' }}
-                </button>
-              </div>
-            </div>
-          }
-
-          @if (addMode() === 'paste') {
-            <div class="form-grid">
-              <label class="field">
-                <span>Carpeta</span>
-                <input type="text" class="fn-input" placeholder="Importadas" [(ngModel)]="pasteFolder" />
-              </label>
-              <label class="field">
-                <span>Contenido RSS, Atom o JSON Feed (100% offline)</span>
-                <textarea
-                  class="fn-textarea"
-                  rows="5"
-                  placeholder="Pega aquí el XML de un feed RSS/Atom o un JSON Feed..."
-                  [(ngModel)]="pasteRaw"
-                ></textarea>
-              </label>
-              @if (addError()) {
-                <p class="error-msg">{{ addError() }}</p>
-              }
-              <div class="form-actions">
-                <button
-                  type="button"
-                  atrButton
-                  appearance="filled"
-                  size="medium"
-                  [disabled]="!pasteRaw.trim()"
-                  (click)="submitPaste()"
-                >
-                  Importar artículos
-                </button>
-              </div>
-            </div>
-          }
-
-          @if (addMode() === 'opml') {
-            <div class="form-grid">
-              <p class="hint">
-                Compatible con archivos OPML 2.0 exportados desde Feeder, NetNewsWire, Feedly o Inoreader.
-              </p>
-              <label class="fn-btn upload-label">
-                <fn-icon name="upload" [size]="16" />
-                Seleccionar archivo .opml o .xml
-                <input type="file" accept=".opml,.xml,text/xml,application/xml" hidden (change)="onOpmlFile($event)" />
-              </label>
-              <label class="field">
-                <span>O pega el contenido OPML directamente</span>
-                <textarea class="fn-textarea" rows="4" placeholder="<opml version=&quot;2.0&quot;>..." [(ngModel)]="opmlRaw"></textarea>
-              </label>
-              @if (addError()) {
-                <p class="error-msg">{{ addError() }}</p>
-              }
-              <div class="form-actions">
-                <button
-                  type="button"
-                  atrButton
-                  appearance="filled"
-                  size="medium"
-                  [disabled]="!opmlRaw.trim()"
-                  (click)="submitOpml()"
-                >
-                  Importar OPML
-                </button>
-              </div>
-            </div>
-          }
-        </section>
-      }
 
       @if (subTab() === 'feeds') {
         @if (store.folders().length === 0) {
@@ -254,13 +135,23 @@ import { FnIconComponent } from '../../shared/icon';
                             <button type="button" class="fn-chip" [class.active]="editFeedOpenMode === 'web'" (click)="editFeedOpenMode = 'web'">Web interna</button>
                           </div>
                         </div>
+                        <div class="chips-block">
+                          <span class="mini-label">Entradas por actualización (no borra artículos guardados):</span>
+                          <div class="chip-row">
+                            @for (cap of retentionOptions; track cap.val) {
+                              <button type="button" class="fn-chip" [class.active]="editFeedMaxItems === cap.val" (click)="editFeedMaxItems = cap.val">
+                                {{ cap.label }}
+                              </button>
+                            }
+                          </div>
+                        </div>
                         <div class="toggle-row">
                           <label class="check-label">
                             <input type="checkbox" [(ngModel)]="editFeedSync" />
                             Incluir en sincronización global
                           </label>
                         </div>
-                        <label class="field"><span>Entradas por actualización (1–5000)</span><input type="number" min="1" max="5000" step="1" class="fn-input" [(ngModel)]="editFeedMaxItems" /></label>
+                        <label class="field"><span>Límite personalizado (0 = todas hasta 5000)</span><input type="number" min="0" max="5000" step="1" class="fn-input" [(ngModel)]="editFeedMaxItems" /></label>
                         <label class="field">
                           <span>Autenticación HTTP Basic opcional (usuario:contraseña · solo local)</span>
                           <input
@@ -477,7 +368,13 @@ import { FnIconComponent } from '../../shared/icon';
             </label>
             <label class="field">
               <span>Palabras clave (separadas por coma)</span>
-              <input type="text" class="fn-input" placeholder="angular, rss, rendimiento" [(ngModel)]="rulePattern" />
+              <input
+                type="text"
+                class="fn-input"
+                placeholder="angular, rss, rendimiento"
+                [ngModel]="rulePatternSignal()"
+                (ngModelChange)="rulePatternSignal.set($event)"
+              />
             </label>
           </div>
           <div class="chips-block">
@@ -507,12 +404,17 @@ import { FnIconComponent } from '../../shared/icon';
             </label>
           }
           <div class="form-actions">
+            @if (rulePatternSignal().trim()) {
+              <span class="match-preview tabular">
+                Coincide con <strong>{{ ruleLiveMatches() }}</strong> artículo(s) actual(es)
+              </span>
+            }
             <button
               type="button"
               atrButton
               appearance="filled"
               size="medium"
-              [disabled]="!rulePattern.trim()"
+              [disabled]="!rulePatternSignal().trim()"
               (click)="createRule()"
             >
               Crear y aplicar regla
@@ -866,6 +768,12 @@ import { FnIconComponent } from '../../shared/icon';
         font-weight: 700;
         color: var(--fn-ink-muted);
       }
+      .match-preview {
+        margin-right: auto;
+        align-self: center;
+        font-size: 0.82rem;
+        color: var(--fn-accent);
+      }
       .disc-top {
         display: flex;
         justify-content: space-between;
@@ -908,40 +816,45 @@ export class SourcesComponent {
 
   readonly quickTopics = ['Tecnología', 'Inteligencia Artificial', 'Angular', 'Ciencia', 'Diseño UX', 'Ciberseguridad', 'blog.osmanjimenez.dev'];
 
-  readonly showAddPanel = signal(false);
-  readonly addMode = signal<'url' | 'paste' | 'opml'>('url');
   readonly adding = signal(false);
-  readonly addError = signal('');
   readonly editingFeedId = signal<string | null>(null);
-
-  constructor() {
-    effect(() => {
-      if (this.store.openAddSourceRequested()) {
-        this.showAddPanel.set(true);
-        this.store.openAddSourceRequested.set(false);
-      }
-    });
-  }
-
-  newUrl = '';
-  newFolder = 'General';
-  newCustomTitle = '';
-  pasteFolder = 'Importadas';
-  pasteRaw = '';
-  opmlRaw = '';
 
   editFeedTitle = '';
   editFeedFolder = '';
   editFeedSync = true;
   editFeedOpenMode: OpenMode = 'reader';
+  editFeedMaxItems = 0;
   editFeedAuth = '';
-  editFeedMaxItems=500;
+
 
   ruleName = '';
-  rulePattern = '';
+  readonly rulePatternSignal = signal('');
   ruleField: RuleField = 'any';
   ruleAction: RuleAction = 'priority';
   ruleTagValue = '';
+
+  readonly retentionOptions = [
+    { val: 150, label: '150' },
+    { val: 300, label: '300' },
+    { val: 500, label: '500' },
+    { val: 1000, label: '1.000' },
+    { val: 0, label: 'Todas (máx. 5000)' }
+  ];
+
+  readonly ruleLiveMatches = computed(() => {
+    const pat = this.rulePatternSignal().trim();
+    if (!pat) return 0;
+    const probe = {
+      id: 'probe',
+      name: 'probe',
+      pattern: pat,
+      field: this.ruleField,
+      action: this.ruleAction,
+      enabled: true,
+      createdAt: ''
+    };
+    return this.store.articles().filter((a) => matchesRule(a, probe)).length;
+  });
 
   readonly ruleFields: { id: RuleField; label: string }[] = [
     { id: 'any', label: 'Todo el artículo' },
@@ -954,57 +867,13 @@ export class SourcesComponent {
     { id: 'priority', label: 'Destacar prioritario' },
     { id: 'mute', label: 'Silenciar (Blocklist)' },
     { id: 'bookmark', label: 'Guardar automático' },
+    { id: 'queue', label: 'Enviar a Cola' },
+    { id: 'markRead', label: 'Auto-marcar leído' },
     { id: 'tag', label: 'Etiquetar' }
   ];
 
   unreadFor(feedId: string): number {
     return this.store.unreadByFeed().get(feedId) ?? 0;
-  }
-
-  async submitUrl(): Promise<void> {
-    this.addError.set('');
-    this.adding.set(true);
-    try {
-      await this.store.addFeedByUrl(this.newUrl, this.newFolder, this.newCustomTitle);
-      this.newUrl = '';
-      this.newCustomTitle = '';
-      this.showAddPanel.set(false);
-    } catch (err) {
-      this.addError.set(err instanceof Error ? err.message : 'No se pudo añadir la fuente.');
-    } finally {
-      this.adding.set(false);
-    }
-  }
-
-  async submitPaste(): Promise<void> {
-    this.addError.set('');
-    try {
-      await this.store.importRawFeed(this.pasteRaw, this.pasteFolder);
-      this.pasteRaw = '';
-      this.showAddPanel.set(false);
-    } catch (err) {
-      this.addError.set(err instanceof Error ? err.message : 'Contenido RSS/Atom/JSON inválido.');
-    }
-  }
-
-  async onOpmlFile(event: Event): Promise<void> {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-    this.opmlRaw = await file.text();
-    input.value = '';
-    await this.submitOpml();
-  }
-
-  async submitOpml(): Promise<void> {
-    this.addError.set('');
-    try {
-      await this.store.importOpmlText(this.opmlRaw);
-      this.opmlRaw = '';
-      this.showAddPanel.set(false);
-    } catch (err) {
-      this.addError.set(err instanceof Error ? err.message : 'Archivo OPML inválido.');
-    }
   }
 
   toggleEditFeed(feed: Feed): void {
@@ -1017,8 +886,9 @@ export class SourcesComponent {
     this.editFeedFolder = feed.folder || 'General';
     this.editFeedSync = feed.syncEnabled;
     this.editFeedOpenMode = feed.defaultOpenMode ?? (feed.autoFullText ? 'fulltext' : 'reader');
+    this.editFeedMaxItems = feed.maxItems ?? 0;
     this.editFeedAuth = feed.basicAuth ?? '';
-    this.editFeedMaxItems=feed.maxItems;
+
   }
 
   async saveFeedEdit(feedId: string): Promise<void> {
@@ -1028,7 +898,7 @@ export class SourcesComponent {
       syncEnabled: this.editFeedSync,
       autoFullText: this.editFeedOpenMode === 'fulltext',
       defaultOpenMode: this.editFeedOpenMode,
-      maxItems:this.editFeedMaxItems,
+      maxItems: this.editFeedMaxItems,
       basicAuth: this.editFeedAuth.trim() || undefined
     });
     this.editingFeedId.set(null);
@@ -1036,17 +906,18 @@ export class SourcesComponent {
   }
 
   async createRule(): Promise<void> {
-    if (!this.rulePattern.trim()) return;
+    const pat = this.rulePatternSignal().trim();
+    if (!pat) return;
     await this.store.saveRule({
-      name: this.ruleName.trim() || `${this.actionLabel(this.ruleAction)}: ${this.rulePattern.trim()}`,
-      pattern: this.rulePattern.trim(),
+      name: this.ruleName.trim() || `${this.actionLabel(this.ruleAction)}: ${pat}`,
+      pattern: pat,
       field: this.ruleField,
       action: this.ruleAction,
       tagValue: this.ruleAction === 'tag' ? this.ruleTagValue.trim() : undefined,
       enabled: true
     });
     this.ruleName = '';
-    this.rulePattern = '';
+    this.rulePatternSignal.set('');
     this.ruleTagValue = '';
   }
 

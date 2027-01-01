@@ -197,6 +197,7 @@ function stableGuid(parts: string[]): string {
 }
 
 export function parseFeed(rawInput: string, sourceUrl = ''): ParsedFeed {
+  if(rawInput.length>32*1024*1024)throw new Error('La fuente supera el límite de 32 millones de caracteres; reduce la respuesta o divide el archivo antes de importarlo.');
   const text = rawInput.trim();
   if (!text) throw new Error('El contenido de la fuente está vacío.');
 

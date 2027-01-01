@@ -6,8 +6,10 @@ export type ReaderAlign = 'left' | 'justify';
 export type OpenMode = 'reader' | 'fulltext' | 'web';
 export type TimeRangeFilter = 'all' | '24h' | '7d' | '30d';
 export type SmartView = 'all' | 'unread' | 'priority' | 'saved' | 'queue' | 'recent';
+export type SortOrder = 'newest' | 'oldest';
+export type GroupByMode = 'none' | 'date' | 'feed';
 export type RuleField = 'any' | 'title' | 'content' | 'author';
-export type RuleAction = 'mute' | 'priority' | 'bookmark' | 'tag';
+export type RuleAction = 'mute' | 'priority' | 'bookmark' | 'queue' | 'markRead' | 'tag';
 
 export interface Enclosure {
   url: string;
@@ -105,8 +107,6 @@ export interface ReadLogEntry {
   readAt: string;
 }
 
-export type SortOrder = 'newest' | 'oldest';
-
 export interface SavedSearch {
   id: string;
   name: string;
@@ -120,6 +120,7 @@ export interface FeedSettings {
   accent: AccentPalette;
   density: ViewDensity;
   sortOrder: SortOrder;
+  groupBy: GroupByMode;
   hideDuplicates: boolean;
   readerFont: ReaderFont;
   readerFontSize: number; // 14..26
@@ -149,6 +150,7 @@ export const DEFAULT_SETTINGS: FeedSettings = {
   accent: 'vermilion',
   density: 'hero',
   sortOrder: 'newest',
+  groupBy: 'none',
   hideDuplicates: true,
   readerFont: 'serif',
   readerFontSize: 18,
@@ -164,7 +166,7 @@ export const DEFAULT_SETTINGS: FeedSettings = {
   haptics: true,
   wifiOnlySync: false,
   syncIntervalMinutes: 60,
-  maxItemsPerFeed: 500,
+  maxItemsPerFeed: 0,
   markReadOnScroll: false,
   showImages: true,
   corsRelayUrl: '',

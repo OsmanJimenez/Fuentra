@@ -107,7 +107,7 @@ try {
   await page.screenshot({ path: path.join(outDir, '04-cuaderno.png') });
 
   // Stats
-  await page.getByRole('button', { name: 'Resumen', exact: true }).click();
+  await page.getByRole('button', { name: 'Tablero', exact: true }).click();
   await page.locator('.kpi-grid').waitFor();
   await checkOverflow('05-resumen');
   await page.screenshot({ path: path.join(outDir, '05-resumen.png') });

@@ -1,8 +1,10 @@
 import type { Article, ParsedFeedItem } from './models';
-export const NEW_FEED_LIMIT=500;
+export const NEW_FEED_LIMIT=0;
 export const MAX_FEED_LIMIT=5000;
 export function feedLimit(raw:number|undefined,fallback=NEW_FEED_LIMIT):number{
- return Number.isSafeInteger(raw)&&raw!>0?Math.min(raw!,MAX_FEED_LIMIT):Math.max(1,Math.min(fallback,MAX_FEED_LIMIT));
+ const base=Number.isSafeInteger(fallback)&&fallback>=0?fallback:NEW_FEED_LIMIT;
+ const n=Number.isSafeInteger(raw)&&raw!>=0?raw!:base;
+ return n===0?MAX_FEED_LIMIT:Math.max(1,Math.min(n,MAX_FEED_LIMIT));
 }
 export function refreshFeedArticle(prev:Article,item:ParsedFeedItem,now:string):Article|null{
  const titleChanged=prev.title!==item.title||prev.summary!==item.summary;

@@ -5,6 +5,8 @@ export interface RuleEvaluation {
   muted: boolean;
   priority: boolean;
   bookmarked: boolean;
+  queued: boolean;
+  markRead: boolean;
   autoTags: string[];
 }
 
@@ -38,6 +40,8 @@ export function evaluateRules(
   let muted = false;
   let priority = false;
   let bookmarked = false;
+  let queued = false;
+  let markRead = false;
   const tagSet = new Set<string>();
 
   for (const rule of rules) {
@@ -45,12 +49,14 @@ export function evaluateRules(
     if (rule.action === 'mute') muted = true;
     else if (rule.action === 'priority') priority = true;
     else if (rule.action === 'bookmark') bookmarked = true;
+    else if (rule.action === 'queue') queued = true;
+    else if (rule.action === 'markRead') markRead = true;
     else if (rule.action === 'tag' && rule.tagValue?.trim()) {
       tagSet.add(rule.tagValue.trim());
     }
   }
 
-  return { muted, priority, bookmarked, autoTags: [...tagSet] };
+  return { muted, priority, bookmarked, queued, markRead, autoTags: [...tagSet] };
 }
 
 export function getIdsAboveOrBelow(

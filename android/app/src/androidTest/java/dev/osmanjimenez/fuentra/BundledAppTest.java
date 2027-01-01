@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.KeyCharacterMap;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.test.core.app.ActivityScenario;
@@ -43,7 +44,7 @@ public class BundledAppTest {
            AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
            System.out.println("Fuentra native window "+(root==null?"none":root.getPackageName())+" focus="+activityFocused(scenario));
            System.out.println("Fuentra UI "+eval(scenario,"document.body.innerText.slice(0,1600)"));
-           System.out.println("Fuentra input probe "+eval(scenario,"JSON.stringify({probe:window.__fnProbe||null,viewport:[innerWidth,innerHeight,devicePixelRatio]})"));
+           System.out.println("Fuentra input probe "+eval(scenario,"JSON.stringify({probe:window.__fnProbe||null,viewport:[innerWidth,innerHeight,devicePixelRatio],active:document.activeElement?.tagName,textarea:document.querySelector('textarea[placeholder^=Tu]')?.value,trustedInputs:window.__fnTrustedInputs??null})"));
         }catch(Exception e){System.out.println("No diagnostic screenshot: "+e.getClass().getSimpleName());}
     }
     private boolean activityFocused(ActivityScenario<MainActivity> scenario){
@@ -136,8 +137,29 @@ public class BundledAppTest {
         tap(s,"[aria-label='Guardar cita o nota']");
         waitFor(s,"!!document.querySelector('textarea[placeholder^=Tu]')");
         tap(s,"textarea[placeholder^=Tu]");
-        inst.sendStringSync(note);
-        waitFor(s,"document.querySelector('textarea[placeholder^=Tu]')?.value==="+JSONObject.quote(note));
+        // A trusted click alone does not mean the asynchronous Android InputConnection
+        // is ready. On AOSP the IME became visible 1.47s after the textarea click.
+        // Wait for actual focus and WindowInsets before sending native hardware keys.
+        waitFor(s,"document.activeElement===document.querySelector('textarea[placeholder^=Tu]')");
+        long end=SystemClock.elapsedRealtime()+15000;boolean shown=false;
+        while(SystemClock.elapsedRealtime()<end){
+            AtomicReference<Boolean> visible=new AtomicReference<>(false);
+            s.onActivity(a->{var insets=a.getWindow().getDecorView().getRootWindowInsets();
+                visible.set(insets!=null&&android.os.Build.VERSION.SDK_INT>=30&&insets.isVisible(android.view.WindowInsets.Type.ime()));});
+            if(visible.get()){shown=true;break;}SystemClock.sleep(200);
+        }
+        if(!shown){captureDiagnostics(s);fail("Actual Android IME never became visible");}
+        waitFor(s,"document.activeElement===document.querySelector('textarea[placeholder^=Tu]')");
+        assertEquals("true",eval(s,"(()=>{const el=document.querySelector('textarea[placeholder^=Tu]');if(el.value!=='')return false;window.__fnTrustedInputs=0;el.addEventListener('input',e=>{if(e.isTrusted)window.__fnTrustedInputs++});return true})()"));
+        KeyEvent[] events=KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(note.toCharArray());
+        assertNotNull("Native ASCII key events",events);
+        for(KeyEvent event:events){
+            KeyEvent key=KeyEvent.changeTimeRepeat(event,SystemClock.uptimeMillis(),0);
+            key.setSource(InputDevice.SOURCE_KEYBOARD);
+            assertTrue("Inject native key event",inst.getUiAutomation().injectInputEvent(key,true));
+            SystemClock.sleep(45);
+        }
+        waitFor(s,"document.querySelector('textarea[placeholder^=Tu]')?.value==="+JSONObject.quote(note)+"&&window.__fnTrustedInputs>0");
         // The first Android back may be consumed by the IME. Do not close the reader.
         AtomicReference<Boolean> ime=new AtomicReference<>(false);
         s.onActivity(a->{var insets=a.getWindow().getDecorView().getRootWindowInsets();ime.set(insets!=null&&android.os.Build.VERSION.SDK_INT>=30&&insets.isVisible(android.view.WindowInsets.Type.ime()));});
@@ -154,7 +176,11 @@ public class BundledAppTest {
         assertEquals(PackageManager.PERMISSION_DENIED,context.checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE"));
         try(ActivityScenario<MainActivity> s=ActivityScenario.launch(MainActivity.class)){
             waitFor(s,"location.origin==='https://localhost' && !!document.querySelector('[data-article-id=art-local-first] .art-open')");
-            openArticle(s,"art-local-first");
+            nav(s,"sources");waitFor(s,"!!document.querySelector('fn-sources .head-btns button:last-child')");
+            tap(s,"fn-sources .head-btns button:last-child");
+            waitFor(s,"!!document.querySelector('[data-test=add-source-modal]')&&!!document.querySelector('main.workspace[inert]')");
+            back(s);waitFor(s,"!document.querySelector('[data-test=add-source-modal]')&&!document.querySelector('main.workspace[inert]')");
+            nav(s,"feed");openArticle(s,"art-local-first");
             tap(s,"[aria-label='Guardar en favoritos']");
             waitFor(s,"document.querySelector('fn-reader button[title=Favorito]')?.classList.contains('active')");
             saveNote(s,"Nota QA");

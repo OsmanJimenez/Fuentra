@@ -54,7 +54,7 @@ export class FuentraOta {
  }
  private safe(draftsClean:boolean){
   const a=document.activeElement;
-  return draftsClean&&this.store.ready()&&this.store.activeTab()==='settings'&&!this.store.activeArticleId()&&!this.store.syncing()&&!this.store.otaBusy()&&!document.hidden&&!document.fullscreenElement&&
+  return draftsClean&&this.store.ready()&&this.store.activeTab()==='settings'&&!this.store.addModalOpen()&&!this.store.addModalBusy()&&!this.store.activeArticleId()&&!this.store.syncing()&&!this.store.otaBusy()&&!document.hidden&&!document.fullscreenElement&&
     !(a instanceof HTMLElement&&a.matches('input,textarea,[contenteditable="true"]'))&&!document.querySelector('[role="dialog"],dialog[open]');
  }
  async check(){

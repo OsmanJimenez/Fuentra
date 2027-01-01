@@ -98,7 +98,9 @@ export class FuentraStore {
   readonly searchQuery = signal('');
   readonly showMuted = signal(false);
   readonly activeArticleId = signal<string | null>(null);
-  readonly openAddSourceRequested = signal(false);
+  readonly addModalOpen = signal(false);
+  readonly addModalBusy=signal(false);
+  readonly addModalMode = signal<'url' | 'paste' | 'opml' | 'clip'>('url');
   readonly collapsedDuplicates = signal(0);
 
   readonly toast = signal<UndoState | null>(null);
@@ -319,6 +321,7 @@ export class FuentraStore {
   async updateSettings(patch: Partial<FeedSettings>): Promise<void> {
     this.otaActions++;
     try {
+    if(patch.maxItemsPerFeed!==undefined&&(!Number.isSafeInteger(patch.maxItemsPerFeed)||patch.maxItemsPerFeed<0||patch.maxItemsPerFeed>MAX_FEED_LIMIT))throw Error("Límite de nuevas fuentes fuera de rango.");
     if(patch.customCss!==undefined&&safeCustomCss(patch.customCss)===null)throw Error("CSS contiene recursos externos o sintaxis no permitida.");
     const next: FeedSettings = { ...this.settings(), ...patch, id: 'main' };
     this.settings.set(next);
@@ -615,14 +618,58 @@ export class FuentraStore {
     } finally { this.otaActions--; }
   }
 
+  openAddModal(mode: 'url' | 'paste' | 'opml' | 'clip' = 'url'): void {
+    this.addModalMode.set(mode);
+    this.addModalOpen.set(true);
+  }
+
+  closeAddModal(): void {
+    if(this.addModalBusy())return;
+    this.addModalOpen.set(false);
+  }
+
   async markAllVisibleRead(): Promise<void> {
     this.otaActions++;
     try {
     const targets = this.filteredArticles().filter((a) => !a.read);
-    if (!targets.length) return;
+    if (!targets.length) {
+      this.notify('No hay artículos sin leer en esta vista.');
+      return;
+    }
     await this.bulkMarkRead(targets, `${targets.length} artículos marcados como leídos`);
   
     } finally { this.otaActions--; }
+  }
+
+  async markOlderThanDaysRead(days: number): Promise<void> {
+    this.otaActions++;try{
+    const cutoff = Date.now() - days * 24 * 3600_000;
+    const targets = this.filteredArticles().filter((a) => !a.read && Date.parse(a.publishedAt) <= cutoff);
+    if (!targets.length) {
+      this.notify(`No hay artículos sin leer con más de ${days} día(s).`);
+      return;
+    }
+    await this.bulkMarkRead(targets, `${targets.length} artículos de hace +${days}d marcados como leídos`);
+  
+    }finally{this.otaActions--;}
+  }
+
+  async syncFolder(folderName: string): Promise<void> {
+    this.otaActions++;try{
+    const targets = this.feeds().filter(
+      (f) => (f.folder.trim() || 'General') === folderName && f.syncEnabled && f.format !== 'local'
+    );
+    if (!targets.length) {
+      this.notify(`Sin fuentes remotas activas en "${folderName}".`);
+      return;
+    }
+    let total = 0;
+    for (const f of targets) {
+      total += await this.syncFeed(f.id);
+    }
+    this.notify(`Carpeta "${folderName}" sincronizada (${total} nuevos).`);
+  
+    }finally{this.otaActions--;}
   }
 
   async markRelativeRead(pivotId: string, direction: 'above' | 'below'): Promise<void> {
@@ -748,9 +795,9 @@ export class FuentraStore {
       autoFullText: false,
       notificationsEnabled: false,
       syncEnabled: true,
-      maxItems: NEW_FEED_LIMIT,
+      maxItems: this.settings().maxItemsPerFeed ?? NEW_FEED_LIMIT,
       lastImportOffered: parsed?.items.length,
-      lastImportProcessed: parsed?Math.min(parsed.items.length,NEW_FEED_LIMIT):undefined,
+      lastImportProcessed: parsed?Math.min(parsed.items.length,feedLimit(this.settings().maxItemsPerFeed)):undefined,
       lastSyncedAt: parsed ? now : null,
       lastError,
       createdAt: now
@@ -789,9 +836,9 @@ export class FuentraStore {
       autoFullText: false,
       notificationsEnabled: false,
       syncEnabled: Boolean(sourceUrl.trim()),
-      maxItems: NEW_FEED_LIMIT,
+      maxItems: this.settings().maxItemsPerFeed ?? NEW_FEED_LIMIT,
       lastImportOffered:parsed.items.length,
-      lastImportProcessed:Math.min(parsed.items.length,NEW_FEED_LIMIT),
+      lastImportProcessed:Math.min(parsed.items.length,feedLimit(this.settings().maxItemsPerFeed)),
       lastSyncedAt: now,
       lastError: null,
       createdAt: now
@@ -1134,6 +1181,9 @@ export class FuentraStore {
         muted: evalRes.muted,
         priority: evalRes.priority,
         bookmarked: evalRes.bookmarked,
+        queued: evalRes.queued,
+        read: evalRes.markRead,
+        readAt: evalRes.markRead ? now : undefined,
         autoTags: evalRes.autoTags
       };
       existingByGuid.set(item.guid, created);
@@ -1157,7 +1207,7 @@ export class FuentraStore {
     if (!prev) return;
     const updated: Feed = { ...prev, ...patch };
     if(patch.basicAuth)feedRequest(updated.url,"",patch.basicAuth,true);
-    if(patch.maxItems!==undefined&&(!Number.isSafeInteger(patch.maxItems)||patch.maxItems<1||patch.maxItems>MAX_FEED_LIMIT))throw Error("El límite debe ser un entero de 1 a 5000.");
+    if(patch.maxItems!==undefined&&(!Number.isSafeInteger(patch.maxItems)||patch.maxItems<0||patch.maxItems>MAX_FEED_LIMIT))throw Error("El límite debe ser 0 (todas, hasta 5000) o un entero de 1 a 5000.");
     this.feeds.update((list) => list.map((f) => (f.id === feedId ? updated : f)));
     await this.repo.putFeed(updated);
     this.notify('Fuente actualizada.');
@@ -1239,17 +1289,31 @@ export class FuentraStore {
     this.otaActions++;
     try {
     const rules = this.rules();
+    const now = new Date().toISOString();
     const changed: Article[] = [];
     const next = this.articles().map((a) => {
       const ev = evaluateRules(a, rules);
       const bookmarked = a.bookmarked || ev.bookmarked;
+      const queued = a.queued || ev.queued;
+      const read = a.read || ev.markRead;
       if (
         a.muted !== ev.muted ||
         a.priority !== ev.priority ||
         a.bookmarked !== bookmarked ||
+        a.queued !== queued ||
+        a.read !== read ||
         a.autoTags.join('|') !== ev.autoTags.join('|')
       ) {
-        const u: Article = { ...a, muted: ev.muted, priority: ev.priority, bookmarked, autoTags: ev.autoTags };
+        const u: Article = {
+          ...a,
+          muted: ev.muted,
+          priority: ev.priority,
+          bookmarked,
+          queued,
+          read,
+          readAt: read ? a.readAt ?? now : a.readAt,
+          autoTags: ev.autoTags
+        };
         changed.push(u);
         return u;
       }
@@ -1307,6 +1371,8 @@ export class FuentraStore {
     this.otaActions++;
     try {
     const entries = parseOpml(xml);
+    // Fail before any write if a new OPML URL includes credentials.
+    for(const entry of entries)safeFeedUrl(entry.url);
     const existingUrls = new Set(this.feeds().map((f) => f.url.toLowerCase()));
     const now = new Date().toISOString();
     const added: Feed[] = [];
@@ -1325,7 +1391,7 @@ export class FuentraStore {
         autoFullText: false,
         notificationsEnabled: false,
         syncEnabled: true,
-        maxItems: NEW_FEED_LIMIT,
+        maxItems: this.settings().maxItemsPerFeed ?? NEW_FEED_LIMIT,
         lastSyncedAt: null,
         lastError: null,
         createdAt: now

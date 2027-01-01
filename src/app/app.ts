@@ -1,17 +1,20 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, OnInit, inject, signal } from '@angular/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { AtralumeButton } from '@osmanjimenez/atralume/button';
 import { TuiRoot } from '@taiga-ui/core';
 import { AdPolicyService } from './core/ad-policy';
 import { FuentraStore } from './core/store';
 import { FuentraOta } from './core/ota';
 import { TtsService } from './core/tts';
+import type { SmartView } from './domain/models';
 import { FeedListComponent } from './features/feed/feed-list';
 import { NotesComponent } from './features/notes/notes';
 import { ReaderComponent } from './features/reader/reader';
 import { SettingsComponent } from './features/settings/settings';
 import { SourcesComponent } from './features/sources/sources';
 import { StatsComponent } from './features/stats/stats';
+import { AddSourceModalComponent } from './shared/add-source-modal';
 import { FnIconComponent, type FnIconName } from './shared/icon';
 
 type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
@@ -21,7 +24,9 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
   standalone: true,
   imports: [
     TuiRoot,
+    AtralumeButton,
     FnIconComponent,
+    AddSourceModalComponent,
     FeedListComponent,
     ReaderComponent,
     SourcesComponent,
@@ -33,55 +38,133 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
   template: `
     <tui-root>
       <div class="app-shell" [attr.inert]="ota.restartLocked() ? '' : null">
-        <aside class="desktop-rail" aria-label="Navegación principal">
+        <aside class="desktop-rail" [attr.inert]="store.addModalOpen() ? '' : null" aria-label="Navegación principal">
           <div class="brand-lockup">
-            <img src="icon.svg" alt="" width="28" height="28" class="brand-icon" />
-            <div>
+            <img src="icon.svg" alt="" width="30" height="30" class="brand-icon" />
+            <div class="brand-text">
               <div class="brand-name">Fuentra</div>
-              <div class="brand-sub">Lector RSS local</div>
+              <div class="brand-sub">Lector RSS · Local</div>
             </div>
+            <button
+              type="button"
+              class="fn-icon-btn rail-help"
+              (click)="showShortcuts.set(true)"
+              aria-label="Atajos de teclado"
+              title="Atajos (?)"
+            >
+              ?
+            </button>
           </div>
 
-          <nav class="rail-nav">
-            @for (item of navItems; track item.id) {
+          <button
+            type="button"
+            atrButton
+            appearance="filled"
+            size="medium"
+            class="rail-cta"
+            (click)="store.openAddModal('url')"
+          >
+            + Añadir fuente
+          </button>
+
+          <nav class="rail-nav" aria-label="Vistas inteligentes">
+            <div class="fn-kicker rail-kicker">Bandeja</div>
+            @for (v of smartViews; track v.id) {
               <button
                 type="button"
-                class="rail-item" [attr.data-nav]="item.id"
-                [class.active]="store.activeTab() === item.id && !store.selectedFolder() && !store.selectedFeedId()"
-                (click)="goTab(item.id)"
+                class="rail-item"
+                [class.active]="store.activeTab() === 'feed' && !store.selectedFolder() && !store.selectedFeedId() && !store.selectedTag() && !store.activeSavedSearchId() && store.smartView() === v.id"
+                (click)="store.selectSmartView(v.id)"
               >
-                <fn-icon [name]="item.icon" [size]="18" />
-                <span>{{ item.label }}</span>
-                @if (item.id === 'feed' && store.counts().unread > 0) {
-                  <span class="rail-badge tabular">{{ store.counts().unread }}</span>
-                }
-                @if (item.id === 'notes' && store.notes().length > 0) {
-                  <span class="rail-badge tabular">{{ store.notes().length }}</span>
+                <fn-icon [name]="v.icon" [size]="16" />
+                <span>{{ v.label }}</span>
+                @if (smartCount(v.id) > 0) {
+                  <span class="rail-badge tabular">{{ smartCount(v.id) }}</span>
                 }
               </button>
             }
           </nav>
 
+          @if (store.folders().length > 0) {
+            <div class="rail-section">
+              <div class="fn-kicker rail-kicker">Suscripciones</div>
+              @for (folder of store.folders(); track folder.name) {
+                <div class="folder-tree">
+                  <div class="folder-row">
+                    <button
+                      type="button"
+                      class="tree-caret"
+                      (click)="toggleFolder(folder.name)"
+                      [attr.aria-label]="(isExpanded(folder.name)?'Contraer ':'Desplegar ') + folder.name" [attr.aria-expanded]="isExpanded(folder.name)"
+                    >
+                      {{ isExpanded(folder.name) ? '▾' : '▸' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="rail-folder"
+                      [class.active]="store.activeTab() === 'feed' && store.selectedFolder() === folder.name"
+                      (click)="store.selectFolder(folder.name)"
+                    >
+                      <fn-icon name="folder" [size]="15" />
+                      <span class="folder-name">{{ folder.name }}</span>
+                      @if (folder.unread > 0) {
+                        <span class="rail-badge tabular">{{ folder.unread }}</span>
+                      }
+                    </button>
+                  </div>
+                  @if (isExpanded(folder.name)) {
+                    <div class="tree-feeds">
+                      @for (feed of folder.feeds; track feed.id) {
+                        <button
+                          type="button"
+                          class="tree-feed"
+                          [class.active]="store.activeTab() === 'feed' && store.selectedFeedId() === feed.id"
+                          (click)="store.selectFeed(feed.id)"
+                        >
+                          <span class="feed-dot" [style.background]="feed.color"></span>
+                          <span class="folder-name">{{ feed.customTitle || feed.title }}</span>
+                          @if (feedUnread(feed.id) > 0) {
+                            <span class="rail-badge tabular">{{ feedUnread(feed.id) }}</span>
+                          }
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+
           @if (store.savedSearches().length > 0) {
             <div class="rail-section">
-              <div class="fn-kicker">Búsquedas guardadas</div>
+              <div class="fn-kicker rail-kicker">Búsquedas guardadas</div>
               @for (s of store.savedSearches(); track s.id) {
-                <button
-                  type="button"
-                  class="rail-folder"
-                  [class.active]="store.activeTab() === 'feed' && store.activeSavedSearchId() === s.id"
-                  (click)="store.applySavedSearch(s)"
-                >
-                  <fn-icon name="sparkle" [size]="15" />
-                  <span class="folder-name">{{ s.name }}</span>
-                </button>
+                <div class="saved-row">
+                  <button
+                    type="button"
+                    class="rail-folder"
+                    [class.active]="store.activeTab() === 'feed' && store.activeSavedSearchId() === s.id"
+                    (click)="store.applySavedSearch(s)"
+                  >
+                    <fn-icon name="sparkle" [size]="14" />
+                    <span class="folder-name">{{ s.name }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="mini-del"
+                    (click)="store.deleteSavedSearch(s.id)"
+                    aria-label="Eliminar búsqueda guardada"
+                  >
+                    ×
+                  </button>
+                </div>
               }
             </div>
           }
 
           @if (store.allUserTags().length > 0) {
             <div class="rail-section">
-              <div class="fn-kicker">Etiquetas</div>
+              <div class="fn-kicker rail-kicker">Etiquetas</div>
               @for (item of store.allUserTags(); track item.tag) {
                 <button
                   type="button"
@@ -96,28 +179,26 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
             </div>
           }
 
-          @if (store.folders().length > 0) {
-            <div class="rail-section">
-              <div class="fn-kicker">Carpetas</div>
-              @for (folder of store.folders(); track folder.name) {
-                <button
-                  type="button"
-                  class="rail-folder"
-                  [class.active]="store.activeTab() === 'feed' && store.selectedFolder() === folder.name"
-                  (click)="store.selectFolder(folder.name)"
-                >
-                  <fn-icon name="folder" [size]="15" />
-                  <span class="folder-name">{{ folder.name }}</span>
-                  @if (folder.unread > 0) {
-                    <span class="rail-badge tabular">{{ folder.unread }}</span>
-                  }
-                </button>
-              }
-            </div>
-          }
+          <div class="rail-section rail-tools">
+            <div class="fn-kicker rail-kicker">Espacio de trabajo</div>
+            @for (item of toolItems; track item.id) {
+              <button
+                type="button"
+                class="rail-item" [attr.data-nav]="item.id"
+                [class.active]="store.activeTab() === item.id"
+                (click)="goTab(item.id)"
+              >
+                <fn-icon [name]="item.icon" [size]="16" />
+                <span>{{ item.label }}</span>
+                @if (item.id === 'notes' && store.notes().length > 0) {
+                  <span class="rail-badge tabular">{{ store.notes().length }}</span>
+                }
+              </button>
+            }
+          </div>
         </aside>
 
-        <main class="workspace" [class.has-reader]="!!store.activeArticleId()">
+        <main class="workspace" [attr.inert]="store.addModalOpen() ? '' : null" [class.has-reader]="!!store.activeArticleId()">
           @if (store.activeTab() === 'feed') {
             <section class="feed-pane" [class.hidden-mobile]="!!store.activeArticleId()">
               <fn-feed-list />
@@ -147,8 +228,8 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
         </main>
 
         @if (!store.activeArticleId()) {
-          <nav class="mobile-nav" aria-label="Navegación inferior">
-            @for (item of navItems; track item.id) {
+          <nav class="mobile-nav" [attr.inert]="store.addModalOpen() ? '' : null" aria-label="Navegación inferior">
+            @for (item of mobileNavItems; track item.id) {
               <button
                 type="button"
                 class="mob-item" [attr.data-nav]="item.id"
@@ -162,6 +243,8 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
           </nav>
         }
 
+        <fn-add-source-modal />
+
         @if (showShortcuts()) {
           <div class="shortcuts-backdrop" (click)="showShortcuts.set(false)">
             <div class="shortcuts-modal fn-card" role="dialog" aria-label="Atajos de teclado" (click)="$event.stopPropagation()">
@@ -172,6 +255,7 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
                 <div><kbd>M</kbd></div><div>Marcar leído / no leído</div>
                 <div><kbd>S</kbd></div><div>Guardar en favoritos</div>
                 <div><kbd>Q</kbd></div><div>Añadir / quitar de cola</div>
+                <div><kbd>A</kbd></div><div>Abrir modal Añadir fuente</div>
                 <div><kbd>/</kbd></div><div>Enfocar buscador avanzado</div>
                 <div><kbd>R</kbd></div><div>Sincronizar fuentes</div>
                 <div><kbd>Esc</kbd></div><div>Cerrar lector o ventana</div>
@@ -203,13 +287,13 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
       }
       .desktop-rail {
         display: none;
-        width: 248px;
+        width: 268px;
         flex-shrink: 0;
         border-right: 1px solid var(--fn-border);
         background: var(--fn-surface);
-        padding: 18px 14px;
+        padding: 16px 12px 24px;
         flex-direction: column;
-        gap: 18px;
+        gap: 14px;
         position: sticky;
         top: 0;
         height: 100dvh;
@@ -219,7 +303,11 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 0 6px;
+        padding: 0 4px;
+      }
+      .brand-text {
+        flex: 1;
+        min-width: 0;
       }
       .brand-icon {
         border-radius: 8px;
@@ -227,47 +315,103 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
       .brand-name {
         font-family: Georgia, serif;
         font-weight: 700;
-        font-size: 1.1rem;
+        font-size: 1.12rem;
         line-height: 1.1;
       }
       .brand-sub {
-        font-size: 0.74rem;
+        font-size: 0.72rem;
         color: var(--fn-ink-muted);
+      }
+      .rail-help {
+        width: 30px;
+        height: 30px;
+        font-weight: 700;
+        font-size: 0.85rem;
+      }
+      .rail-cta {
+        width: 100%;
+      }
+      .rail-kicker {
+        padding: 0 8px 4px;
       }
       .rail-nav,
       .rail-section {
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 2px;
       }
       .rail-section {
-        padding-top: 12px;
+        padding-top: 10px;
         border-top: 1px solid var(--fn-border);
       }
+      .rail-tools {
+        margin-top: auto;
+      }
       .rail-item,
-      .rail-folder {
+      .rail-folder,
+      .tree-feed {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 9px;
         width: 100%;
-        padding: 9px 10px;
-        border-radius: 10px;
+        padding: 7px 9px;
+        border-radius: 9px;
         border: none;
         background: transparent;
         color: var(--fn-ink-muted);
         font-weight: 600;
-        font-size: 0.9rem;
+        font-size: 0.86rem;
         text-align: left;
       }
       .rail-item:hover,
-      .rail-folder:hover {
+      .rail-folder:hover,
+      .tree-feed:hover {
         background: var(--fn-surface-2);
         color: var(--fn-ink);
       }
       .rail-item.active,
-      .rail-folder.active {
+      .rail-folder.active,
+      .tree-feed.active {
         background: var(--fn-primary-soft);
         color: var(--fn-primary);
+      }
+      .folder-row,
+      .saved-row {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+      .tree-caret,
+      .mini-del {
+        border: none;
+        background: transparent;
+        color: var(--fn-ink-muted);
+        width: 22px;
+        height: 26px;
+        border-radius: 6px;
+        flex-shrink: 0;
+        font-size: 0.8rem;
+      }
+      .tree-caret:hover,
+      .mini-del:hover {
+        background: var(--fn-surface-2);
+        color: var(--fn-ink);
+      }
+      .tree-feeds {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding-left: 22px;
+      }
+      .tree-feed {
+        font-size: 0.81rem;
+        padding: 5px 8px;
+      }
+      .feed-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
       }
       .folder-name {
         flex: 1;
@@ -277,7 +421,7 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
       }
       .rail-badge {
         margin-left: auto;
-        font-size: 0.74rem;
+        font-size: 0.72rem;
         padding: 1px 7px;
         border-radius: 999px;
         background: var(--fn-surface-2);
@@ -349,7 +493,7 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
         gap: 12px;
         font-size: 0.86rem;
         font-weight: 600;
-        z-index: 50;
+        z-index: 90;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
       }
       .toast-undo {
@@ -363,12 +507,12 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
       .shortcuts-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.45);
+        background: rgba(0, 0, 0, 0.5);
         display: flex;
         align-items: center;
         justify-content: center;
         padding: 16px;
-        z-index: 60;
+        z-index: 85;
       }
       .shortcuts-modal {
         width: 100%;
@@ -419,7 +563,7 @@ type NavTab = 'feed' | 'sources' | 'notes' | 'stats' | 'settings';
       @media (min-width: 1120px) {
         .workspace.has-reader .feed-pane.hidden-mobile {
           display: block;
-          flex: 0 0 420px;
+          flex: 0 0 400px;
           border-right: 1px solid var(--fn-border);
           height: 100dvh;
           overflow-y: auto;
@@ -434,13 +578,31 @@ export class AppComponent implements OnInit {
   private readonly tts = inject(TtsService);
   private readonly adPolicy = inject(AdPolicyService);
   private readonly destroyRef = inject(DestroyRef);
-  readonly showShortcuts = signal(false);
 
-  readonly navItems: { id: NavTab; label: string; icon: FnIconName }[] = [
+  readonly showShortcuts = signal(false);
+  readonly expandedFolders = signal<Set<string>>(new Set());
+
+  readonly smartViews: { id: SmartView; label: string; icon: FnIconName }[] = [
+    { id: 'unread', label: 'Sin leer', icon: 'rss' },
+    { id: 'priority', label: 'Prioritarios', icon: 'sparkle' },
+    { id: 'queue', label: 'Cola', icon: 'clock' },
+    { id: 'saved', label: 'Guardados', icon: 'bookmark' },
+    { id: 'recent', label: 'Recientes', icon: 'eye' },
+    { id: 'all', label: 'Todos', icon: 'file-text' }
+  ];
+
+  readonly toolItems: { id: NavTab; label: string; icon: FnIconName }[] = [
+    { id: 'sources', label: 'Fuentes y Descubrir', icon: 'folder' },
+    { id: 'notes', label: 'Cuaderno', icon: 'notes' },
+    { id: 'stats', label: 'Dashboard', icon: 'stats' },
+    { id: 'settings', label: 'Ajustes', icon: 'settings' }
+  ];
+
+  readonly mobileNavItems: { id: NavTab; label: string; icon: FnIconName }[] = [
     { id: 'feed', label: 'Lectura', icon: 'rss' },
     { id: 'sources', label: 'Fuentes', icon: 'folder' },
     { id: 'notes', label: 'Cuaderno', icon: 'notes' },
-    { id: 'stats', label: 'Resumen', icon: 'stats' },
+    { id: 'stats', label: 'Tablero', icon: 'stats' },
     { id: 'settings', label: 'Ajustes', icon: 'settings' }
   ];
 
@@ -451,6 +613,10 @@ export class AppComponent implements OnInit {
     if (Capacitor.isNativePlatform()) {
       void CapacitorApp.addListener('backButton', () => {
         if(this.ota.restartLocked())return;
+        if (this.store.addModalOpen()) {
+          if(!this.store.addModalBusy())this.store.closeAddModal();
+          return;
+        }
         if (this.store.activeArticleId()) {
           this.tts.stop();
           this.store.closeArticle();
@@ -465,6 +631,27 @@ export class AppComponent implements OnInit {
     }
   }
 
+  smartCount(id: SmartView): number {
+    return this.store.counts()[id];
+  }
+
+  feedUnread(feedId: string): number {
+    return this.store.unreadByFeed().get(feedId) ?? 0;
+  }
+
+  toggleFolder(name: string): void {
+    this.expandedFolders.update((set) => {
+      const next = new Set(set);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
+  isExpanded(name: string): boolean {
+    return this.expandedFolders().has(name);
+  }
+
   goTab(tab: NavTab): void {
     if (tab !== 'feed') {
       this.tts.stop();
@@ -472,17 +659,16 @@ export class AppComponent implements OnInit {
     } else {
       this.store.selectedFolder.set(null);
       this.store.selectedFeedId.set(null);
+      this.store.selectedTag.set(null);
       this.store.activeSavedSearchId.set(null);
     }
     this.store.activeTab.set(tab);
   }
 
-  /**
-   * Inoreader / Feeder power-user keyboard shortcuts (J/K, M, S, Q, R, /, Esc).
-   */
   @HostListener('window:keydown', ['$event'])
   onKeydown(event: KeyboardEvent): void {
     if(this.ota.restartLocked())return;
+    if(this.store.addModalOpen()){if(event.key==="Escape"){event.preventDefault();if(!this.store.addModalBusy())this.store.closeAddModal();}return;}
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
       if (event.key === 'Escape') target.blur();
@@ -496,6 +682,10 @@ export class AppComponent implements OnInit {
       return;
     }
     if (key === 'escape') {
+      if (this.store.addModalOpen()) {
+        if(!this.store.addModalBusy())this.store.closeAddModal();
+        return;
+      }
       if (this.showShortcuts()) {
         this.showShortcuts.set(false);
         return;
@@ -505,6 +695,11 @@ export class AppComponent implements OnInit {
         this.store.closeArticle();
         return;
       }
+    }
+    if (key === 'a') {
+      event.preventDefault();
+      this.store.openAddModal('url');
+      return;
     }
     if (key === '/') {
       event.preventDefault();

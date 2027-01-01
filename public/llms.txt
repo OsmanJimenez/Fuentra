@@ -9,8 +9,8 @@
 
 ## Funciones
 - RSS 2.0, Atom 1.0 y JSON Feed 1.1; OPML, filtros, reglas, favoritos, cola, notas Markdown y búsqueda guardada.
-- Cinco diseños editoriales, tema claro/sepia/oscuro/OLED, resumen extractivo local, historial de cambios, importación de boletines EML, exportación RSS/JSON Feed/digest.
-- Hasta 500 entradas por consulta de fuentes nuevas, límite ajustable por fuente; si una fuente sólo ofrece un resumen, descargar texto completo exige conexión y compatibilidad del sitio.
+- Cinco diseños editoriales, agrupación y árbol de suscripciones, modal global para añadir fuentes, tema claro/sepia/oscuro/OLED, resumen extractivo local, historial de cambios, importación de boletines EML, exportación RSS/JSON Feed/digest.
+- Todas las entradas ofrecidas por una fuente nueva hasta 5000 por consulta por seguridad, límite ajustable por fuente y conteo visible; si una fuente sólo ofrece un resumen, descargar texto completo exige conexión y compatibilidad del sitio.
 - Sin cuenta, anuncios ni servidor de sincronización de Fuentra.
 
 ## Datos y portabilidad

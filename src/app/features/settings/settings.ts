@@ -87,6 +87,22 @@ import { FnIconComponent } from '../../shared/icon';
         </div>
 
         <div class="group">
+          <span class="label">Entradas por consulta de nuevas fuentes (no elimina artículos guardados)</span>
+          <div class="chip-row">
+            @for (cap of retentionOptions; track cap.val) {
+              <button
+                type="button"
+                class="fn-chip"
+                [class.active]="store.settings().maxItemsPerFeed === cap.val"
+                (click)="store.updateSettings({ maxItemsPerFeed: cap.val })"
+              >
+                {{ cap.label }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="group">
           <span class="label">Tipografía de lectura</span>
           <div class="chip-row">
             @for (f of fonts; track f.id) {
@@ -413,6 +429,14 @@ export class SettingsComponent {
     { id: 'reader', label: 'Lector RSS' },
     { id: 'fulltext', label: 'Texto completo' },
     { id: 'web', label: 'Web interna' }
+  ];
+
+  readonly retentionOptions = [
+    { val: 150, label: '150' },
+    { val: 300, label: '300' },
+    { val: 500, label: '500' },
+    { val: 1000, label: '1.000' },
+    { val: 0, label: 'Todas (máx. 5000)' }
   ];
 
   readonly densities: { id: ViewDensity; label: string }[] = [

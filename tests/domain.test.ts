@@ -373,3 +373,6 @@ test('HTML sanitization preserves code text and real cover dimensions, not track
  const malformed=sanitizeHtml('<img src="/safe.webp" alt="x > y" onerror="boom"> <p id="x" onload=boom>texto</p>','https://blog.example/');
  assert.ok(malformed.includes('safe.webp')&&!malformed.includes('onerror')&&!malformed.includes('onload'));
 });
+
+
+test("owner rule actions can queue and mark read, without changing other flags",()=>{const art=buildStarterBundle().articles[0];const base={id:"q",name:"cola",enabled:true,pattern:art.title,field:"title" as const,createdAt:"2027-01-01T00:00:00Z"};const result=evaluateRules(art,[{...base,action:"queue"},{...base,id:"r",action:"markRead"}]);assert.equal(result.queued,true);assert.equal(result.markRead,true);assert.equal(result.muted,false);});
