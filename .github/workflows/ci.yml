@@ -14,7 +14,8 @@ permissions:
   contents: read
 concurrency:
   group: fuentra-ci-${{ github.ref }}
-  cancel-in-progress: false
+  # Only obsolete PR heads are canceled; exact main owner/deploy runs continue.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   web:
     runs-on: ubuntu-latest
