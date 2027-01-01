@@ -1,0 +1,196 @@
+name: Fuentra · Web, Android and signed OTA QA
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_owner_candidate:
+        description: Build exact unsigned release and instrumentation for owner offline signing
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: fuentra-ci-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck && npm test
+      - run: npx playwright-core install chromium --with-deps
+      - name: Build Pages and same-origin Store mirror
+        env:
+          GITHUB_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          NG_BUILD_MAX_WORKERS: '2'
+        run: bash scripts/build-web-targets.sh
+      - name: Real Chromium browser and database QA
+        run: |
+          node scripts/e2e.mjs
+          node scripts/upstream-e2e.mjs
+      - name: Build native-root web artifact for independently signed future OTA
+        env:
+          GITHUB_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          NG_BUILD_MAX_WORKERS: '2'
+        run: |
+          npm run build -- --base-href /
+          node scripts/package-ota-web.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuentra-ota-web
+          path: ${{ runner.temp }}/fuentra-ota-web/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuentra-store-web
+          path: |
+            ${{ runner.temp }}/fuentra-output/Fuentra-store.zip
+            ${{ runner.temp }}/fuentra-output/Fuentra-store.zip.sha256
+            ${{ runner.temp }}/fuentra-output/store-manifest.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Materialize previously verified signed OTA pointer (if present)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          git ls-remote --exit-code origin refs/heads/ota-manifest/sideload >/dev/null
+          result=$?
+          set -e
+          if [[ $result == 0 ]]; then
+            node scripts/owner-public-env.mjs
+            node scripts/materialize-pages-ota.mjs "$RUNNER_TEMP/fuentra-output/pages"
+          elif [[ $result == 2 ]]; then
+            echo "No published OTA revision yet; no fabricated manifest."
+          else
+            exit "$result"
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: ${{ runner.temp }}/fuentra-output/pages
+  deploy-pages:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Confirm exact main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - id: deploy
+        uses: actions/deploy-pages@v4
+  android:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {java-version: '21', distribution: temurin}
+      - run: bash scripts/install-android-ci.sh
+      - run: npm ci --no-audit --no-fund
+      - run: npm run android:sync
+      - run: bash scripts/verify-android-ci.sh
+      - name: Real AOSP API35 Android RSS and local data
+        run: REQUIRE_ANDROID_RUNTIME=1 bash scripts/android-runtime-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuentra-android-qa-logs
+          path: ${{ runner.temp }}/fuentra-*.log
+          retention-days: 3
+  ota-fixture:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {java-version: '21', distribution: temurin}
+      - run: bash scripts/install-android-ci.sh
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build -- --base-href /
+      - name: Materialize only official pinned runtime, then ephemeral test keys
+        env:
+          PHOTOLAYRA_OTA_ENABLED: 'true'
+          PHOTOLAYRA_OTA_FIXTURE: 'true'
+          GITHUB_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node scripts/materialize-ota-runtime.mjs
+          node scripts/prepare-ota-fixtures.mjs
+          node scripts/test-ota-contract.mjs
+      - run: npm run android:sync
+      - run: bash scripts/verify-android-ci.sh
+      - name: Real AOSP signed transport, safe activation, tamper/replay, rollback and persisted library
+        run: REQUIRE_ANDROID_RUNTIME=1 bash scripts/android-runtime-ci.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuentra-ota-qa-logs
+          path: ${{ runner.temp }}/fuentra-*.log
+          retention-days: 3
+  owner-candidate:
+    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.build_owner_candidate == true)) && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Require exact main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {java-version: '21', distribution: temurin}
+      - run: bash scripts/install-android-ci.sh
+      - run: npm ci --no-audit --no-fund
+      - name: Use only immutable public owner anchors
+        run: node scripts/owner-public-env.mjs
+      - name: Build unsigned release and release-target instrumentation (no secrets)
+        env:
+          FUENTRA_OWNER_CANDIDATE: 'true'
+        run: |
+          npm run android:sync
+          cd android
+          bash gradlew testReleaseUnitTest assembleRelease assembleReleaseAndroidTest --no-daemon --max-workers=2
+          cd ..
+          node scripts/prepare-owner-unsigned.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fuentra-owner-unsigned
+          path: ${{ runner.temp }}/fuentra-owner-unsigned/
+          if-no-files-found: error
+          retention-days: 7

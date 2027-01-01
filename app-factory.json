@@ -1,0 +1,21 @@
+{
+  "slug": "fuentra",
+  "name": "Fuentra",
+  "appId": "dev.osmanjimenez.fuentra",
+  "version": "1.1.0",
+  "category": "Noticias y lectura",
+  "description": "Lector local RSS, Atom y JSON Feed con OPML, búsqueda, notas, reglas, resumen extractivo, historial y lectura offline de contenido descargado.",
+  "preview": "/apps/fuentra/",
+  "localFirst": true,
+  "backend": false,
+  "adsEnabled": false,
+  "build": {
+    "web": "npm run build",
+    "webOutput": "dist/fuentra/browser",
+    "android": "npm run android:debug",
+    "apkOutput": "android/app/build/outputs/apk/debug/app-debug.apk",
+    "androidSdk": 37,
+    "minAndroidSdk": 26,
+    "java": 21
+  }
+}

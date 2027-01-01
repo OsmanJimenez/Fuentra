@@ -1,0 +1,15 @@
+import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';import {execFileSync} from 'node:child_process';import {inspectOtaApk} from './ota-apk-evidence.mjs';
+const base='android/app/build/outputs/apk',dir=path.join(process.env.RUNNER_TEMP,'fuentra-owner-unsigned');
+if(!['push','workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)||process.env.GITHUB_REF!=='refs/heads/main'||process.env.PHOTOLAYRA_OTA_FIXTURE!=='false')throw Error('Not owner candidate');
+const commit=process.env.GITHUB_SHA;if(!/^[a-f0-9]{40}$/.test(commit))throw Error('invalid commit');
+const app=path.join(base,'release/app-release-unsigned.apk');
+const testDir=path.join(base,'androidTest/release');const tests=fs.readdirSync(testDir).filter(f=>f.endsWith('.apk'));if(tests.length!==1)throw Error('Expected exactly one release instrumentation APK');const test=path.join(testDir,tests[0]);
+fs.mkdirSync(dir,{recursive:true});
+for(const [source,name] of [[app,'app-release-unsigned.apk'],[test,'app-release-androidTest.apk']])fs.copyFileSync(source,path.join(dir,name));
+const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+const files=Object.fromEntries(['app-release-unsigned.apk','app-release-androidTest.apk'].map(n=>{const b=fs.readFileSync(path.join(dir,n));return [n,{bytes:b.length,sha256:sha(b)}]}));
+const tool=path.join(process.env.ANDROID_HOME,'build-tools/36.0.0/aapt');
+const badging=execFileSync(tool,['dump','badging',app],{encoding:'utf8'});if(!badging.includes("package: name='dev.osmanjimenez.fuentra' versionCode='2' versionName='1.1.0'")||badging.includes('application-debuggable'))throw Error('Not non-debuggable native release');
+const meta={commit,version:'1.1.0',versionCode:2,applicationId:'dev.osmanjimenez.fuentra',webLiveUpdate:inspectOtaApk(app),files};
+fs.writeFileSync(path.join(dir,'unsigned-manifest.json'),JSON.stringify(meta,null,2)+'\n');
+console.log('Owner candidate files verified',meta.commit,meta.files);

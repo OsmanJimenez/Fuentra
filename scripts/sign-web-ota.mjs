@@ -1,0 +1,20 @@
+/** Owner local OTA signing from exact native-root CI artifact. No keys in Actions. */
+import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';import {execFileSync} from 'node:child_process';
+import {ownerKeys,parseSignedManifest,decryptBundle,sha} from './ota-contract.mjs';
+import {zipWeb,bundleFixture} from '../.ota-runtime/generated/scripts/prepare-ota-fixtures.mjs';
+const [archive,commit,version,revisionText,out,qaRunId,nativeTag]=process.argv.slice(2),revision=Number(revisionText);
+if(process.env.GITHUB_ACTIONS==='true'||!archive||!/^[a-f0-9]{40}$/.test(commit)||!/^[1-9]\d*$/.test(revisionText)||!Number.isSafeInteger(revision)||revision<2||!/^\d+\.\d+\.\d+$/.test(version)||!out||!/^[1-9]\d*$/.test(qaRunId)||!/^v1\.1\.0-beta\.[a-f0-9]{12}$/.test(nativeTag))throw Error('Invalid owner OTA arguments; use exact source QA run and installed native tag.');
+const k=ownerKeys(),rsa=crypto.createPrivateKey(fs.readFileSync(process.env.FUENTRA_OTA_RSA_PRIVATE_FILE)),ec=crypto.createPrivateKey(fs.readFileSync(process.env.FUENTRA_OTA_EC_PRIVATE_FILE));
+if(!crypto.createPublicKey(rsa).export({type:'pkcs1',format:'der'}).equals(k.rsa.export({type:'pkcs1',format:'der'}))||!crypto.createPublicKey(ec).export({type:'spki',format:'der'}).equals(k.ec.export({type:'spki',format:'der'})))throw Error('Owner private/public mismatch');
+const archiveBytes=fs.readFileSync(archive);if(archiveBytes.length>10*1024*1024)throw Error('Root archive bound');
+const list=execFileSync('unzip',['-Z1',archive],{encoding:'utf8'}).split('\n').filter(n=>n&&!n.endsWith('/')).sort();
+if(list.length!==new Set(list).size||list.length>512)throw Error('ZIP path count/duplicates');
+const files=new Map(list.map(n=>[n,execFileSync('unzip',['-p',archive,n],{maxBuffer:64*1024*1024})]));
+const index=files.get('index.html')?.toString('utf8');if(!index?.includes('<base href="/">')||!index.includes('<fn-root>')||index.includes('fuentra-ota-fixture'))throw Error('Not exact native root build');
+const zip=zipWeb(files),now=Math.floor(Date.now()/1000),bundle=bundleFixture(zip,version,revision,commit,{privateKey:rsa,publicKey:k.rsa},{privateKey:ec,publicKey:k.ec},now);
+const p=JSON.parse(Buffer.from(JSON.parse(bundle.envelope).payload,'base64url'));p.expiresAt=now+29*86400;
+const body=Buffer.from(JSON.stringify(p)),env=Buffer.from(JSON.stringify({payload:body.toString('base64url'),signature:crypto.sign('sha256',body,ec).toString('base64url')}));
+const parsed=parseSignedManifest(env,k);if(!decryptBundle(parsed.m,bundle.bytes,k).equals(zip))throw Error('OTA roundtrip failed');
+fs.mkdirSync(out,{recursive:true,mode:0o700});fs.writeFileSync(path.join(out,parsed.asset),bundle.bytes,{flag:'wx',mode:0o600});fs.writeFileSync(path.join(out,'manifest.json'),env,{flag:'wx',mode:0o600});
+fs.writeFileSync(path.join(out,'ota-publication.json'),JSON.stringify({sourceCommit:commit,version,revision,qaRunId,nativeTag,rootWebSha256:sha(archiveBytes)},null,2)+'\n',{flag:'wx'});
+console.log('Prepared exact owner OTA',parsed.tag,sha(bundle.bytes),'no remote write.');
